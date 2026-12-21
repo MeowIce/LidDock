@@ -15,19 +15,23 @@ public class clamshellStateMachine : iClamshellStateMachine
     private readonly object syncLock = new object();
     private clamshellState currentState = clamshellState.normalMode;
     private CancellationTokenSource? gracePeriodCts;
-    private DateTime gracePeriodDeadlineUtc = DateTime.MinValue;
+    private long disconnectStartedMs;
+    private long graceDeadlineMs;
+    private long emergencyDeadlineMs;
+    private bool displayDetectionFailed;
     private CancellationTokenSource? emergencyWatchdogCts;
     private lidState currentLidState = lidState.open;
     private IReadOnlyList<physicalDisplayInfo> currentDisplays = Array.Empty<physicalDisplayInfo>();
     private systemPowerInfo currentPowerInfo = new systemPowerInfo(powerSourceType.unknown, 100, false);
-    private appSettings settings = new appSettings();
+    private appSettings settings;
 
     public event Action<clamshellState>? onStateChanged;
     public event Action<string, string>? onNotificationRequested;
 
-    public clamshellStateMachine(iPowerSchemeManager powerManager)
+    public clamshellStateMachine(iPowerSchemeManager powerManager, appSettings? initialSettings = null)
     {
         this.powerManager = powerManager;
+        settings = initialSettings ?? new appSettings();
     }
 
     public clamshellState getCurrentState()
@@ -47,8 +51,7 @@ public class clamshellStateMachine : iClamshellStateMachine
                 return 0;
             }
 
-            var remaining = (gracePeriodDeadlineUtc - DateTime.UtcNow).TotalSeconds;
-            return remaining <= 0 ? 0 : (int)Math.Ceiling(remaining);
+            return (int)Math.Ceiling(Math.Max(0, graceDeadlineMs - Environment.TickCount64) / 1000.0);
         }
     }
 
@@ -56,12 +59,11 @@ public class clamshellStateMachine : iClamshellStateMachine
     {
         lock (syncLock)
         {
-            var wasPending = currentState == clamshellState.disconnectPending;
             settings = newSettings;
             evaluateState();
-            if (wasPending && currentState == clamshellState.disconnectPending)
+            if (currentState == clamshellState.disconnectPending)
             {
-                startGracePeriod();
+                scheduleSleep();
             }
         }
     }
@@ -75,10 +77,11 @@ public class clamshellStateMachine : iClamshellStateMachine
         }
     }
 
-    public void updateDisplays(IReadOnlyList<physicalDisplayInfo> displays)
+    public void updateDisplays(IReadOnlyList<physicalDisplayInfo> displays, bool detectionFailed = false)
     {
         lock (syncLock)
         {
+            displayDetectionFailed = detectionFailed;
             currentDisplays = displays;
             evaluateState();
         }
@@ -165,7 +168,9 @@ public class clamshellStateMachine : iClamshellStateMachine
             }
             else
             {
-                if (currentState == clamshellState.clamshellActive)
+                if (currentState == clamshellState.clamshellActive ||
+                    (currentState == clamshellState.normalMode && displayDetectionFailed &&
+                     settings.enableClamshell && settings.requireExternalDisplay))
                 {
                     if (profileEvaluator.requiresAcPower(settings) &&
                         currentPowerInfo.powerSource != powerSourceType.acPower)
@@ -179,18 +184,11 @@ public class clamshellStateMachine : iClamshellStateMachine
                             $"AC power is required in Clamshell mode but is not available. {delayText}");
                     }
 
-                    if (settings.sleepOnDisconnectWithLidClosed || isAmphetawinActive())
-                    {
-                        startGracePeriod();
-                    }
-                    else
-                    {
-                        transitionTo(clamshellState.enteringSleep);
-                        powerManager.restoreOriginalSettings();
-                        powerManager.triggerImmediateSleep();
-                    }
+                    disconnectStartedMs = Environment.TickCount64;
+                    emergencyDeadlineMs = long.MaxValue;
+                    scheduleSleep();
                 }
-                else if (currentState != clamshellState.disconnectPending && currentState != clamshellState.enteringSleep)
+                else if (currentState == clamshellState.normalMode || currentState == clamshellState.dockedLidOpen)
                 {
                     transitionTo(clamshellState.normalMode);
                     powerManager.restoreOriginalSettings();
@@ -199,128 +197,98 @@ public class clamshellStateMachine : iClamshellStateMachine
         }
     }
 
-    private bool isAmphetawinActive()
+    private void scheduleSleep()
     {
-        return settings.amphetawinUntilUtc.HasValue && settings.amphetawinUntilUtc.Value > DateTime.UtcNow;
-    }
-
-    private int getEffectiveSleepDelayMs()
-    {
-        var delayMs = Math.Max(1, settings.disconnectDelaySeconds) * 1000;
-        if (isAmphetawinActive())
+        var now = Environment.TickCount64;
+        var emergency = disconnectStartedMs + Math.Max(1, settings.emergencyFallbackSeconds) * 1000L;
+        var delay = settings.sleepOnDisconnectWithLidClosed ? Math.Max(1, settings.disconnectDelaySeconds) * 1000L : 0;
+        var deadline = disconnectStartedMs + delay;
+        if (settings.amphetawinUntilUtc is DateTime until)
         {
-            var remainingMs = (settings.amphetawinUntilUtc!.Value - DateTime.UtcNow).TotalMilliseconds;
-            var emergencyMs = (double)Math.Max(1, settings.emergencyFallbackSeconds) * 1000;
-            delayMs = (int)Math.Max(delayMs, Math.Min(remainingMs, emergencyMs));
+            var remaining = (long)Math.Ceiling((until - DateTime.UtcNow).TotalMilliseconds);
+            if (remaining > 0)
+            {
+                deadline = Math.Max(deadline, now + remaining);
+            }
         }
 
-        return delayMs;
+        if (emergency < emergencyDeadlineMs)
+        {
+            emergencyDeadlineMs = emergency;
+            scheduleTimer(ref emergencyWatchdogCts, emergencyDeadlineMs - now);
+        }
+
+        deadline = Math.Min(deadline, emergencyDeadlineMs);
+        if (deadline <= now)
+        {
+            attemptSleep(false);
+            return;
+        }
+
+        if (gracePeriodCts == null || graceDeadlineMs != deadline)
+        {
+            graceDeadlineMs = deadline;
+            scheduleTimer(ref gracePeriodCts, deadline - now);
+        }
+        transitionTo(clamshellState.disconnectPending);
     }
 
-    private void startGracePeriod()
+    private void scheduleTimer(ref CancellationTokenSource? timer, long delayMs, bool retry = false)
+    {
+        cancelTimer(ref timer);
+        timer = new CancellationTokenSource();
+        var token = timer.Token;
+        Task.Delay((int)Math.Clamp(delayMs, 1, int.MaxValue), token).ContinueWith(_ =>
+        {
+            lock (syncLock)
+            {
+                if (token.IsCancellationRequested || currentLidState != lidState.closed ||
+                    currentState != (retry ? clamshellState.sleepFailed : clamshellState.disconnectPending))
+                {
+                    return;
+                }
+
+                if (profileEvaluator.shouldAllowClamshell(settings, currentPowerInfo, hasEligibleExternalDisplay()))
+                {
+                    evaluateState();
+                    return;
+                }
+                attemptSleep(retry);
+            }
+        }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    private void attemptSleep(bool retry)
     {
         cancelGracePeriod();
-        transitionTo(clamshellState.disconnectPending);
-        var cts = new CancellationTokenSource();
-        gracePeriodCts = cts;
-        var delayMs = getEffectiveSleepDelayMs();
-        gracePeriodDeadlineUtc = DateTime.UtcNow.AddMilliseconds(delayMs);
-
-        Task.Delay(delayMs, cts.Token).ContinueWith(task =>
+        powerManager.restoreOriginalSettings();
+        if (powerManager.triggerImmediateSleep())
         {
-            if (task.IsCanceled || !task.IsCompletedSuccessfully)
-            {
-                return;
-            }
+            transitionTo(clamshellState.enteringSleep);
+            return;
+        }
 
-            lock (syncLock)
-            {
-                if (gracePeriodCts != cts || cts.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                var hasExternal = hasEligibleExternalDisplay();
-                var isLidClosed = currentLidState == lidState.closed;
-                var isClamshellPermitted = profileEvaluator.shouldAllowClamshell(settings, currentPowerInfo, hasExternal);
-
-                if (!isClamshellPermitted && isLidClosed)
-                {
-                    transitionTo(clamshellState.enteringSleep);
-                    powerManager.restoreOriginalSettings();
-                    powerManager.triggerImmediateSleep();
-                }
-                else if (!isClamshellPermitted && !isLidClosed)
-                {
-                    transitionTo(clamshellState.normalMode);
-                    powerManager.restoreOriginalSettings();
-                }
-                else if (isClamshellPermitted)
-                {
-                    transitionTo(isLidClosed ? clamshellState.clamshellActive : clamshellState.dockedLidOpen);
-                }
-            }
-        }, TaskScheduler.Default);
-
-        var emergencyCts = new CancellationTokenSource();
-        emergencyWatchdogCts = emergencyCts;
-        var emergencyMs = Math.Max(1, settings.emergencyFallbackSeconds) * 1000;
-
-        Task.Delay(emergencyMs, emergencyCts.Token).ContinueWith(task =>
+        transitionTo(clamshellState.sleepFailed);
+        if (!retry)
         {
-            if (task.IsCanceled || !task.IsCompletedSuccessfully)
-            {
-                return;
-            }
+            scheduleTimer(ref gracePeriodCts, 1000, retry: true);
+        }
+        onNotificationRequested?.Invoke("LidDock - Sleep Failed", retry
+            ? "Windows could not put the laptop to sleep. Open the lid and check power settings."
+            : "Windows rejected sleep. LidDock will retry in one second.");
+    }
 
-            lock (syncLock)
-            {
-                if (emergencyWatchdogCts != emergencyCts || emergencyCts.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                var hasExternal = hasEligibleExternalDisplay();
-                var isLidClosed = currentLidState == lidState.closed;
-                var isClamshellPermitted = profileEvaluator.shouldAllowClamshell(settings, currentPowerInfo, hasExternal);
-
-                if (currentState == clamshellState.disconnectPending && isLidClosed && !isClamshellPermitted)
-                {
-                    transitionTo(clamshellState.enteringSleep);
-                    powerManager.restoreOriginalSettings();
-                    powerManager.triggerImmediateSleep();
-                }
-            }
-        }, TaskScheduler.Default);
+    private static void cancelTimer(ref CancellationTokenSource? timer)
+    {
+        timer?.Cancel();
+        timer?.Dispose();
+        timer = null;
     }
 
     private void cancelGracePeriod()
     {
-        if (gracePeriodCts != null)
-        {
-            try
-            {
-                gracePeriodCts.Cancel();
-                gracePeriodCts.Dispose();
-            }
-            catch
-            {
-            }
-            gracePeriodCts = null;
-        }
-
-        if (emergencyWatchdogCts != null)
-        {
-            try
-            {
-                emergencyWatchdogCts.Cancel();
-                emergencyWatchdogCts.Dispose();
-            }
-            catch
-            {
-            }
-            emergencyWatchdogCts = null;
-        }
+        cancelTimer(ref gracePeriodCts);
+        cancelTimer(ref emergencyWatchdogCts);
     }
 
     private void transitionTo(clamshellState newState)
@@ -338,6 +306,9 @@ public class clamshellStateMachine : iClamshellStateMachine
 
     public void dispose()
     {
-        cancelGracePeriod();
+        lock (syncLock)
+        {
+            cancelGracePeriod();
+        }
     }
 }

@@ -33,9 +33,13 @@ public class fakePowerSchemeManager : iPowerSchemeManager
         restoreCallCount++;
     }
 
-    public void triggerImmediateSleep()
+    public int sleepAttempts { get; private set; }
+    public int failuresBeforeSleep { get; set; }
+
+    public bool triggerImmediateSleep()
     {
-        isSleepTriggered = true;
+        isSleepTriggered = ++sleepAttempts > failuresBeforeSleep;
+        return isSleepTriggered;
     }
 
     public uint? getOriginalAcLidAction() => 1u;
@@ -51,6 +55,84 @@ public class fakePowerSchemeManager : iPowerSchemeManager
 
 public class stateMachineTests
 {
+    private static readonly physicalDisplayInfo monitor = new("Monitor", displayTechnology.hdmi, false, false, "A");
+
+    [Fact]
+    public void honorsSavedSettingsOnFirstDisplayEvent()
+    {
+        var power = new fakePowerSchemeManager();
+        using var machine = new clamshellStateMachine(power, new appSettings { enableClamshell = false });
+        machine.updateDisplays([monitor]);
+        Assert.False(power.isClamshellActive);
+        Assert.Equal(clamshellState.normalMode, machine.getCurrentState());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void protectsClosedStartupWhenDetectionFails(bool lidFirst)
+    {
+        using var machine = new clamshellStateMachine(new fakePowerSchemeManager());
+        if (lidFirst) machine.updateLidState(lidState.closed);
+        machine.updateDisplays([], detectionFailed: true);
+        if (!lidFirst) machine.updateLidState(lidState.closed);
+        Assert.Equal(clamshellState.disconnectPending, machine.getCurrentState());
+        machine.updateDisplays([monitor]);
+        Assert.Equal(clamshellState.clamshellActive, machine.getCurrentState());
+    }
+
+    [Fact]
+    public async Task settingsCannotPostponeEmergencySleep()
+    {
+        var power = new fakePowerSchemeManager();
+        var settings = new appSettings { amphetawinUntilUtc = DateTime.MaxValue, emergencyFallbackSeconds = 2 };
+        using var machine = new clamshellStateMachine(power, settings);
+        machine.updateDisplays([monitor]);
+        machine.updateLidState(lidState.closed);
+        machine.updateDisplays([]);
+        await Task.Delay(1100);
+        settings.emergencyFallbackSeconds = 60;
+        machine.updateSettings(settings);
+        await Task.Delay(1300);
+        Assert.Equal(clamshellState.enteringSleep, machine.getCurrentState());
+        Assert.Equal(1, power.sleepAttempts);
+    }
+
+    [Theory]
+    [InlineData(false, 1, clamshellState.enteringSleep)]
+    [InlineData(true, 2, clamshellState.sleepFailed)]
+    public async Task retriesRejectedSleepOnceAndReportsFailure(bool delayed, int failures, clamshellState expected)
+    {
+        var power = new fakePowerSchemeManager { failuresBeforeSleep = failures };
+        using var machine = new clamshellStateMachine(power, new appSettings
+        {
+            sleepOnDisconnectWithLidClosed = delayed, disconnectDelaySeconds = 1
+        });
+        var warned = false;
+        machine.onNotificationRequested += (_, _) => warned = true;
+        machine.updateDisplays([monitor]);
+        machine.updateLidState(lidState.closed);
+        machine.updateDisplays([]);
+        await Task.Delay(delayed ? 2400 : 1400);
+        Assert.Equal(expected, machine.getCurrentState());
+        Assert.Equal(2, power.sleepAttempts);
+        Assert.True(warned);
+    }
+
+    [Fact]
+    public async Task openingLidCancelsSleepRetry()
+    {
+        var power = new fakePowerSchemeManager { failuresBeforeSleep = 1 };
+        using var machine = new clamshellStateMachine(power, new appSettings { sleepOnDisconnectWithLidClosed = false });
+        machine.updateDisplays([monitor]);
+        machine.updateLidState(lidState.closed);
+        machine.updateDisplays([]);
+        Assert.Equal(clamshellState.sleepFailed, machine.getCurrentState());
+        machine.updateLidState(lidState.open);
+        await Task.Delay(1200);
+        Assert.Equal(clamshellState.normalMode, machine.getCurrentState());
+        Assert.Equal(1, power.sleepAttempts);
+    }
     [Fact]
     public void shouldTransitionToDockedLidOpenWhenDisplayConnected()
     {

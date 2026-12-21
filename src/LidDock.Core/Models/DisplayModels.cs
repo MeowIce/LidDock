@@ -3,8 +3,11 @@ namespace LidDock.Core.Models;
 public enum displayTechnology : uint
 {
     other = 4294967295,
-    hdmi = 0,
-    dvi = 1,
+    vga = 0,
+    sVideo = 1,
+    dvi = 4,
+    hdmi = 5,
+    lvds = 6,
     displayPortExternal = 10,
     displayPortEmbedded = 11,
     udiExternal = 12,

@@ -10,6 +10,8 @@ public class keepAwakeManager : IDisposable
     private CancellationTokenSource? cts;
     private DateTime activeUntilUtc = DateTime.MinValue;
 
+    public event Action? onExpired;
+
     public bool isActive
     {
         get
@@ -79,9 +81,11 @@ public class keepAwakeManager : IDisposable
                 finally
                 {
                     nativeMethods.setThreadExecutionState(nativeConstants.esContinuous);
+                    bool expired;
                     lock (syncLock)
                     {
-                        if (cts == newCts)
+                        expired = cts == newCts;
+                        if (expired)
                         {
                             cts = null;
                             activeUntilUtc = DateTime.MinValue;
@@ -89,6 +93,10 @@ public class keepAwakeManager : IDisposable
                     }
 
                     newCts.Dispose();
+                    if (expired)
+                    {
+                        onExpired?.Invoke();
+                    }
                 }
             })
             {

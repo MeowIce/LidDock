@@ -1,253 +1,216 @@
-using System;
 using System.Runtime.InteropServices;
+using System.Security;
 using Microsoft.Win32;
 using LidDock.Core.Contracts;
 using LidDock.Windows.Native;
+using lidActions = (uint ac, uint dc);
 
 namespace LidDock.Windows.Power;
 
 public class powerSchemeManager : iPowerSchemeManager
 {
-    private const string registryBackupKey = @"Software\LidDock\Backup";
-    private uint? originalAcLidAction;
-    private uint? originalDcLidAction;
-    private uint? lastAppliedAcAction;
-    private uint? lastAppliedDcAction;
-    private Guid lastAppliedScheme;
-    private Guid currentActiveScheme;
-    private bool isBackupTaken;
-    private readonly object syncLock = new object();
-    public bool restoreOnDispose { get; set; } = false;
+    private readonly iPowerPlatform platform;
+    private readonly object syncLock = new();
+    private lidActions? original;
+    private Guid? appliedScheme;
+    public bool restoreOnDispose { get; set; }
 
-    private void refreshActiveScheme()
-    {
-        var result = nativeMethods.powerGetActiveScheme(IntPtr.Zero, out var schemePtr);
-        if (result == nativeConstants.errorSuccess && schemePtr != IntPtr.Zero)
-        {
-            currentActiveScheme = Marshal.PtrToStructure<Guid>(schemePtr);
-            nativeMethods.localFree(schemePtr);
-        }
-    }
+    public powerSchemeManager() : this(new windowsPowerPlatform()) { }
 
-    public void backupOriginalSettings()
-    {
-        lock (syncLock)
-        {
-            if (isBackupTaken)
-            {
-                return;
-            }
+    internal powerSchemeManager(iPowerPlatform platform) => this.platform = platform;
 
-            loadFromRegistryBackup();
-            refreshActiveScheme();
+    public void backupOriginalSettings() => updatePlans(operation.backup);
 
-            var subgroup = nativeConstants.guidSystemButtonSubgroup;
-            var setting = nativeConstants.guidLidCloseAction;
+    public bool applyClamshellAction(bool enableClamshell, bool applyToBattery) =>
+        updatePlans(enableClamshell ? operation.apply : operation.restore, applyToBattery);
 
-            if (!originalAcLidAction.HasValue)
-            {
-                if (nativeMethods.powerReadAcValueIndex(IntPtr.Zero, ref currentActiveScheme, ref subgroup, ref setting, out var acVal) == nativeConstants.errorSuccess)
-                {
-                    originalAcLidAction = acVal;
-                }
-            }
+    public void restoreOriginalSettings() => tryRestoreOriginalSettings();
 
-            if (!originalDcLidAction.HasValue)
-            {
-                if (nativeMethods.powerReadDcValueIndex(IntPtr.Zero, ref currentActiveScheme, ref subgroup, ref setting, out var dcVal) == nativeConstants.errorSuccess)
-                {
-                    originalDcLidAction = dcVal;
-                }
-            }
+    public bool tryRestoreOriginalSettings() => updatePlans(operation.restore);
 
-            saveToRegistryBackup();
-            isBackupTaken = true;
-        }
-    }
+    private enum operation { backup, apply, restore }
 
-    public bool applyClamshellAction(bool enableClamshell, bool applyToBattery)
+    private bool updatePlans(operation mode, bool applyToBattery = false)
     {
         lock (syncLock)
         {
-            refreshActiveScheme();
-            if (!isBackupTaken)
+            try
             {
-                backupOriginalSettings();
-            }
-
-            var targetAcAction = enableClamshell ? 0u : (originalAcLidAction ?? 1u);
-            var targetDcAction = applyToBattery
-                ? (enableClamshell ? 0u : (originalDcLidAction ?? 1u))
-                : (originalDcLidAction ?? 1u);
-
-            if (isBackupTaken &&
-                currentActiveScheme == lastAppliedScheme &&
-                lastAppliedAcAction == targetAcAction &&
-                lastAppliedDcAction == targetDcAction)
-            {
-                return true;
-            }
-
-            var subgroup = nativeConstants.guidSystemButtonSubgroup;
-            var setting = nativeConstants.guidLidCloseAction;
-
-            var acResult = nativeMethods.powerWriteAcValueIndex(
-                IntPtr.Zero,
-                ref currentActiveScheme,
-                ref subgroup,
-                ref setting,
-                targetAcAction);
-
-            var dcResult = nativeMethods.powerWriteDcValueIndex(
-                IntPtr.Zero,
-                ref currentActiveScheme,
-                ref subgroup,
-                ref setting,
-                targetDcAction);
-
-            var applyResult = nativeMethods.powerSetActiveScheme(IntPtr.Zero, ref currentActiveScheme);
-            var success = acResult == nativeConstants.errorSuccess &&
-                          dcResult == nativeConstants.errorSuccess &&
-                          applyResult == nativeConstants.errorSuccess;
-
-            if (success)
-            {
-                lastAppliedAcAction = targetAcAction;
-                lastAppliedDcAction = targetDcAction;
-                lastAppliedScheme = currentActiveScheme;
-            }
-
-            return success;
-        }
-    }
-
-    public void restoreOriginalSettings()
-    {
-        lock (syncLock)
-        {
-            if (!isBackupTaken && originalAcLidAction == null && originalDcLidAction == null)
-            {
-                loadFromRegistryBackup();
-            }
-
-            refreshActiveScheme();
-            var subgroup = nativeConstants.guidSystemButtonSubgroup;
-            var setting = nativeConstants.guidLidCloseAction;
-
-            if (originalAcLidAction.HasValue)
-            {
-                nativeMethods.powerWriteAcValueIndex(
-                    IntPtr.Zero,
-                    ref currentActiveScheme,
-                    ref subgroup,
-                    ref setting,
-                    originalAcLidAction.Value);
-            }
-
-            if (originalDcLidAction.HasValue)
-            {
-                nativeMethods.powerWriteDcValueIndex(
-                    IntPtr.Zero,
-                    ref currentActiveScheme,
-                    ref subgroup,
-                    ref setting,
-                    originalDcLidAction.Value);
-            }
-
-            nativeMethods.powerSetActiveScheme(IntPtr.Zero, ref currentActiveScheme);
-            clearRegistryBackup();
-            isBackupTaken = false;
-            lastAppliedAcAction = null;
-            lastAppliedDcAction = null;
-            lastAppliedScheme = Guid.Empty;
-        }
-    }
-
-    public void triggerImmediateSleep()
-    {
-        nativeMethods.setSuspendState(false, false, false);
-    }
-
-    public uint? getOriginalAcLidAction() => originalAcLidAction;
-    public uint? getOriginalDcLidAction() => originalDcLidAction;
-
-    public uint? getCurrentAcLidAction()
-    {
-        refreshActiveScheme();
-        var subgroup = nativeConstants.guidSystemButtonSubgroup;
-        var setting = nativeConstants.guidLidCloseAction;
-        if (nativeMethods.powerReadAcValueIndex(IntPtr.Zero, ref currentActiveScheme, ref subgroup, ref setting, out var acVal) == nativeConstants.errorSuccess)
-        {
-            return acVal;
-        }
-        return null;
-    }
-
-    private void saveToRegistryBackup()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(registryBackupKey);
-            if (key != null)
-            {
-                if (originalAcLidAction.HasValue)
+                var backups = platform.loadBackups(out var legacy);
+                if (mode == operation.restore && backups.Count == 0 && legacy == default)
                 {
-                    key.SetValue("OriginalAcLidAction", (int)originalAcLidAction.Value, RegistryValueKind.DWord);
-                }
-                if (originalDcLidAction.HasValue)
-                {
-                    key.SetValue("OriginalDcLidAction", (int)originalDcLidAction.Value, RegistryValueKind.DWord);
-                }
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private void loadFromRegistryBackup()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(registryBackupKey);
-            if (key != null)
-            {
-                var acObj = key.GetValue("OriginalAcLidAction");
-                if (acObj is int acInt)
-                {
-                    originalAcLidAction = (uint)acInt;
+                    original = null;
+                    appliedScheme = null;
+                    return true;
                 }
 
-                var dcObj = key.GetValue("OriginalDcLidAction");
-                if (dcObj is int dcInt)
+                if (platform.getActiveScheme() is not Guid active) return false;
+                if (legacy != default && !bindLegacyBackup(active, backups, legacy)) return false;
+
+                var hasBackup = backups.TryGetValue(active, out var saved);
+                original = hasBackup ? saved : null;
+                if (mode == operation.backup)
                 {
-                    originalDcLidAction = (uint)dcInt;
+                    original ??= readActions(active);
+                    return original.HasValue;
                 }
+
+                var restored = true;
+                foreach (var (id, actions) in backups)
+                {
+                    if (id == active && mode == operation.apply) continue;
+                    if (appliedScheme == id) appliedScheme = null;
+                    if (!writeActions(id, actions) || (id == active && !activateIfCurrent(id)))
+                    {
+                        restored = false;
+                        continue;
+                    }
+                    platform.removeBackup(id);
+                }
+
+                if (mode == operation.restore) return restored;
+                if (readActions(active) is not { } current) return false;
+                original ??= current;
+                lidActions target = (0, applyToBattery ? 0 : original.Value.dc);
+                if (current == target && (!hasBackup || appliedScheme == active)) return restored;
+
+                appliedScheme = null;
+                if (!hasBackup) platform.saveBackup(active, current);
+                if (current != target && !writeActions(active, target)) return false;
+                if (!activateIfCurrent(active)) return false;
+                appliedScheme = active;
+                return restored;
             }
-        }
-        catch
-        {
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or InvalidDataException)
+            {
+                return false;
+            }
         }
     }
 
-    private void clearRegistryBackup()
+    private bool bindLegacyBackup(Guid active, Dictionary<Guid, lidActions> backups, (uint? ac, uint? dc) legacy)
     {
-        try
+        if (!backups.Values.Any(actions => (legacy.ac == null || legacy.ac == actions.ac) &&
+                                           (legacy.dc == null || legacy.dc == actions.dc)))
         {
-            Registry.CurrentUser.DeleteSubKeyTree(registryBackupKey, false);
+            if (backups.ContainsKey(active) || readActions(active) is not { } current) return false;
+            lidActions saved = (legacy.ac ?? current.ac, legacy.dc ?? current.dc);
+            if ((current.ac != 0 && current.ac != saved.ac) || (current.dc != 0 && current.dc != saved.dc)) return false;
+            if (current != saved)
+            {
+                platform.saveBackup(active, saved);
+                backups.Add(active, saved);
+            }
         }
-        catch
-        {
-        }
+        platform.removeLegacyBackup();
+        return true;
     }
+
+    private lidActions? readActions(Guid id) =>
+        platform.readAction(id, true) is uint ac && platform.readAction(id, false) is uint dc ? (ac, dc) : null;
+
+    private bool writeActions(Guid id, lidActions actions) =>
+        platform.writeAction(id, true, actions.ac) && platform.writeAction(id, false, actions.dc);
+
+    private bool activateIfCurrent(Guid id) => platform.getActiveScheme() == id && platform.activate(id);
+
+    public bool triggerImmediateSleep() => nativeMethods.setSuspendState(false, false, false);
+
+    public uint? getOriginalAcLidAction() => original?.ac;
+    public uint? getOriginalDcLidAction() => original?.dc;
+    public uint? getCurrentAcLidAction() => platform.getActiveScheme() is Guid id ? platform.readAction(id, true) : null;
 
     void IDisposable.Dispose() => dispose();
 
     public void dispose()
     {
-        if (restoreOnDispose)
+        if (restoreOnDispose) restoreOriginalSettings();
+    }
+}
+
+internal interface iPowerPlatform
+{
+    Guid? getActiveScheme();
+    uint? readAction(Guid id, bool ac);
+    bool writeAction(Guid id, bool ac, uint action);
+    bool activate(Guid id);
+    Dictionary<Guid, lidActions> loadBackups(out (uint? ac, uint? dc) legacy);
+    void saveBackup(Guid id, lidActions actions);
+    void removeBackup(Guid id);
+    void removeLegacyBackup();
+}
+
+internal sealed class windowsPowerPlatform : iPowerPlatform
+{
+    private const string registryBackupKey = @"Software\LidDock\Backup";
+    private const string legacyAc = "OriginalAcLidAction";
+    private const string legacyDc = "OriginalDcLidAction";
+
+    public Guid? getActiveScheme()
+    {
+        if (nativeMethods.powerGetActiveScheme(IntPtr.Zero, out var ptr) != nativeConstants.errorSuccess || ptr == IntPtr.Zero)
+            return null;
+        var id = Marshal.PtrToStructure<Guid>(ptr);
+        nativeMethods.localFree(ptr);
+        return id;
+    }
+
+    public uint? readAction(Guid id, bool ac)
+    {
+        var subgroup = nativeConstants.guidSystemButtonSubgroup;
+        var setting = nativeConstants.guidLidCloseAction;
+        var result = ac
+            ? nativeMethods.powerReadAcValueIndex(IntPtr.Zero, ref id, ref subgroup, ref setting, out var action)
+            : nativeMethods.powerReadDcValueIndex(IntPtr.Zero, ref id, ref subgroup, ref setting, out action);
+        return result == nativeConstants.errorSuccess ? action : null;
+    }
+
+    public bool writeAction(Guid id, bool ac, uint action)
+    {
+        var subgroup = nativeConstants.guidSystemButtonSubgroup;
+        var setting = nativeConstants.guidLidCloseAction;
+        var result = ac
+            ? nativeMethods.powerWriteAcValueIndex(IntPtr.Zero, ref id, ref subgroup, ref setting, action)
+            : nativeMethods.powerWriteDcValueIndex(IntPtr.Zero, ref id, ref subgroup, ref setting, action);
+        return result == nativeConstants.errorSuccess;
+    }
+
+    public bool activate(Guid id) => nativeMethods.powerSetActiveScheme(IntPtr.Zero, ref id) == nativeConstants.errorSuccess;
+
+    public Dictionary<Guid, lidActions> loadBackups(out (uint? ac, uint? dc) legacy)
+    {
+        legacy = default;
+        var backups = new Dictionary<Guid, lidActions>();
+        using var key = Registry.CurrentUser.OpenSubKey(registryBackupKey);
+        if (key == null) return backups;
+        foreach (var name in key.GetValueNames())
         {
-            restoreOriginalSettings();
+            var value = key.GetValue(name);
+            if (name == legacyAc && value is int ac) legacy.ac = (uint)ac;
+            else if (name == legacyDc && value is int dc) legacy.dc = (uint)dc;
+            else if (Guid.TryParseExact(name, "D", out var id) && value is long packed)
+                backups.Add(id, ((uint)(packed >> 32), (uint)packed));
+            else throw new InvalidDataException();
         }
+        return backups;
+    }
+
+    public void saveBackup(Guid id, lidActions actions)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(registryBackupKey);
+        key.SetValue(id.ToString(), ((long)actions.ac << 32) | actions.dc, RegistryValueKind.QWord);
+    }
+
+    public void removeBackup(Guid id)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(registryBackupKey, true) ?? throw new IOException();
+        key.DeleteValue(id.ToString(), false);
+    }
+
+    public void removeLegacyBackup()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(registryBackupKey, true) ?? throw new IOException();
+        key.DeleteValue(legacyAc, false);
+        key.DeleteValue(legacyDc, false);
     }
 }

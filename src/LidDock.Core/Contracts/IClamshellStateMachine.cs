@@ -11,7 +11,7 @@ public interface iClamshellStateMachine : IDisposable
     clamshellState getCurrentState();
     int getGraceRemainingSeconds();
     void updateLidState(lidState state);
-    void updateDisplays(IReadOnlyList<physicalDisplayInfo> displays);
+    void updateDisplays(IReadOnlyList<physicalDisplayInfo> displays, bool detectionFailed = false);
     void updatePowerInfo(systemPowerInfo powerInfo);
     void updateSettings(appSettings settings);
 }

@@ -25,9 +25,7 @@ public class readOnlyPowerSchemeManager : iPowerSchemeManager
     {
     }
 
-    public void triggerImmediateSleep()
-    {
-    }
+    public bool triggerImmediateSleep() => true;
 
     public uint? getOriginalAcLidAction()
     {

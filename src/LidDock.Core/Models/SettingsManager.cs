@@ -1,8 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32;
@@ -14,6 +15,141 @@ namespace LidDock.Core.Models;
 [JsonSerializable(typeof(gitHubReleaseInfo))]
 internal partial class appSettingsJsonContext : JsonSerializerContext
 {
+}
+
+public sealed class damagedSettingsException(string path, JsonException cause)
+    : IOException($"The settings file is damaged or incompatible: {path}", cause)
+{
+}
+
+internal sealed class settingsStore(string path, Func<bool?>? readInstallerChoice = null,
+    Action<appSettings, bool, bool>? onSaved = null)
+{
+    private readonly string mutexName = "LidDock_Settings_" + Convert.ToHexString(
+        SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
+
+    internal bool tryLoad(out appSettings settings)
+    {
+        try
+        {
+            settings = access(null, false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceError(ex.Message);
+            settings = new appSettings();
+            return false;
+        }
+    }
+
+    internal appSettings update(Action<appSettings> mutate, bool recover = false)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        return access(mutate, recover);
+    }
+
+    private appSettings access(Action<appSettings>? mutate, bool recover)
+    {
+        using var mutex = new Mutex(mutexName, new NamedWaitHandleOptions { CurrentSessionOnly = false });
+        try
+        {
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
+            {
+                throw new IOException("Timed out waiting for another LidDock settings update.");
+            }
+        }
+        catch (AbandonedMutexException)
+        {
+        }
+
+        try
+        {
+            return readModifyWrite(mutate, recover);
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+        }
+    }
+
+    private appSettings readModifyWrite(Action<appSettings>? mutate, bool recover)
+    {
+        var typeInfo = appSettingsJsonContext.Default.appSettings;
+        appSettings? settings = null;
+        var damaged = false;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            settings = JsonSerializer.Deserialize(stream, typeInfo) ?? throw new JsonException();
+            if (!Enum.IsDefined(settings.activeProfile))
+            {
+                throw new JsonException("Unknown operational profile.");
+            }
+            settings.allowedDisplayPaths ??= [];
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+        }
+        catch (JsonException ex)
+        {
+            if (!recover)
+            {
+                throw new damagedSettingsException(path, ex);
+            }
+            damaged = true;
+            settings = null;
+        }
+
+        var installerChoice = readInstallerChoice?.Invoke();
+        if (settings != null && mutate == null && !installerChoice.HasValue)
+        {
+            return settings;
+        }
+
+        var original = settings == null ? null : JsonSerializer.SerializeToUtf8Bytes(settings, typeInfo);
+        settings ??= new appSettings();
+        if (installerChoice.HasValue)
+        {
+            settings.startWithWindows = installerChoice.Value;
+        }
+        mutate?.Invoke(settings);
+        var json = JsonSerializer.SerializeToUtf8Bytes(settings, typeInfo);
+        var changed = original == null || !original.AsSpan().SequenceEqual(json);
+        if (changed)
+        {
+            writeSettings(json, damaged);
+        }
+        if (changed || installerChoice.HasValue)
+        {
+            onSaved?.Invoke(settings, installerChoice.HasValue, changed);
+        }
+        return settings;
+    }
+
+    private void writeSettings(byte[] json, bool damaged)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var uniquePath = $"{path}.{Guid.NewGuid():N}";
+        var tempPath = uniquePath + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tempPath, json);
+            if (damaged)
+            {
+                File.Replace(tempPath, path, uniquePath + ".bak");
+            }
+            else
+            {
+                File.Move(tempPath, path, true);
+            }
+        }
+        catch
+        {
+            File.Delete(tempPath);
+            throw;
+        }
+    }
 }
 
 public static class settingsManager
@@ -53,73 +189,53 @@ public static class settingsManager
     private const string runRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string appName = "LidDock";
 
-    private static readonly object fileLock = new object();
+    private static readonly settingsStore store = new(settingsFilePath, readInstallerChoice, applySavedSettings);
 
     public static appSettings loadSettings()
     {
-        lock (fileLock)
+        tryLoadSettings(out var settings);
+        return settings;
+    }
+
+    public static bool tryLoadSettings(out appSettings settings) => store.tryLoad(out settings);
+
+    public static appSettings updateSettings(Action<appSettings> mutate) => store.update(mutate);
+
+    public static appSettings recoverSettings(Action<appSettings> mutate) => store.update(mutate, recover: true);
+
+    private static bool? readInstallerChoice()
+    {
+        try
         {
-            appSettings? settings = null;
-            try
-            {
-                if (File.Exists(settingsFilePath))
-                {
-                    var json = File.ReadAllText(settingsFilePath);
-                    settings = JsonSerializer.Deserialize(json, appSettingsJsonContext.Default.appSettings);
-                }
-            }
-            catch
-            {
-            }
-
-            var result = settings ?? new appSettings();
-
-            try
-            {
-                using var liddockKey = Registry.CurrentUser.OpenSubKey(@"Software\LidDock", true);
-                if (liddockKey?.GetValue("StartWithWindows") is int installerChoice)
-                {
-                    result.startWithWindows = installerChoice != 0;
-                    liddockKey.DeleteValue("StartWithWindows", false);
-                    saveSettings(result);
-                    return result;
-                }
-            }
-            catch
-            {
-            }
-
-            if (settings == null)
-            {
-                saveSettings(result);
-            }
-
-            return result;
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\LidDock");
+            return key?.GetValue("StartWithWindows") is int choice ? choice != 0 : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Trace.TraceError(ex.Message);
+            return null;
         }
     }
 
-    public static void saveSettings(appSettings settings)
+    private static void applySavedSettings(appSettings settings, bool consumeInstallerChoice, bool changed)
     {
-        lock (fileLock)
+        if (consumeInstallerChoice)
         {
             try
             {
-                if (!Directory.Exists(settingsDirectory))
-                {
-                    Directory.CreateDirectory(settingsDirectory);
-                }
-
-                var json = JsonSerializer.Serialize(settings, appSettingsJsonContext.Default.appSettings);
-                var tempFilePath = settingsFilePath + ".tmp";
-                File.WriteAllText(tempFilePath, json);
-                File.Move(tempFilePath, settingsFilePath, true);
-
-                updateAutoStartRegistry(settings.startWithWindows);
-                broadcastSettingsChanged();
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\LidDock", true);
+                key?.DeleteValue("StartWithWindows", false);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
+                Trace.TraceError(ex.Message);
             }
+        }
+
+        updateAutoStartRegistry(settings.startWithWindows);
+        if (changed)
+        {
+            broadcastSettingsChanged();
         }
     }
 
@@ -237,7 +353,7 @@ public static class settingsManager
         }
     }
 
-    public static void performUninstall(bool keepSettings = false)
+    public static void performUninstall(bool keepSettings = false, bool keepPowerBackup = false)
     {
         try
         {
@@ -250,7 +366,28 @@ public static class settingsManager
 
         try
         {
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\LidDock", false);
+            if (keepPowerBackup)
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\LidDock", true);
+                if (key != null)
+                {
+                    foreach (var name in key.GetValueNames())
+                    {
+                        key.DeleteValue(name, false);
+                    }
+                    foreach (var name in key.GetSubKeyNames())
+                    {
+                        if (!string.Equals(name, "Backup", StringComparison.OrdinalIgnoreCase))
+                        {
+                            key.DeleteSubKeyTree(name, false);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\LidDock", false);
+            }
         }
         catch
         {

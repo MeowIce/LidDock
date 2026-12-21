@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\LidDock.Core\LidDock.Core.csproj" />
+    <ProjectReference Include="..\..\src\LidDock.Windows\LidDock.Windows.csproj" />
+    <ProjectReference Include="..\..\src\LidDock.Daemon\LidDock.Daemon.csproj" />
   </ItemGroup>
 
 </Project>

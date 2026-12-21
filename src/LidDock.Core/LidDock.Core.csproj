@@ -8,4 +8,8 @@
     <RootNamespace>LidDock.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="LidDock.Tests" />
+  </ItemGroup>
+
 </Project>

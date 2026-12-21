@@ -6,5 +6,6 @@ public enum clamshellState
     dockedLidOpen,
     clamshellActive,
     disconnectPending,
-    enteringSleep
+    enteringSleep,
+    sleepFailed
 }

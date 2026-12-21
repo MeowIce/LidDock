@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LidDock.Core\LidDock.Core.csproj" />
+    <InternalsVisibleTo Include="LidDock.Tests" />
   </ItemGroup>
 
 </Project>

@@ -12,12 +12,12 @@ namespace LidDock.App.ViewModels;
 
 public class settingsViewModel : baseViewModel
 {
-    private readonly appSettings settings;
+    private appSettings settings;
     private readonly iUpdateChecker updateCheckerInstance;
     private readonly displayWatcher settingsDisplayWatcher = new displayWatcher();
     private readonly DispatcherTimer saveTimer;
-    private bool hasPendingSave;
-    private bool amphetawinPendingSave;
+    private Action<appSettings>? pendingChanges;
+    public event Action? saveRequested;
 
     public settingsViewModel(appSettings settings, iUpdateChecker? updateChecker = null)
     {
@@ -31,7 +31,7 @@ public class settingsViewModel : baseViewModel
         saveTimer.Tick += (s, e) =>
         {
             saveTimer.Stop();
-            flushSettings();
+            saveRequested?.Invoke();
         };
     }
 
@@ -47,9 +47,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.enableClamshell != value)
             {
-                settings.enableClamshell = value;
+                changeSettings(s => s.enableClamshell = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -61,11 +60,13 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.startWithWindows != value)
             {
-                settings.startWithWindows = value;
-                settings.startMinimized = value;
+                changeSettings(s =>
+                {
+                    s.startWithWindows = value;
+                    s.startMinimized = value;
+                });
                 onPropertyChanged();
                 onPropertyChanged(nameof(startMinimized));
-                notifySettingsChanged();
             }
         }
     }
@@ -77,9 +78,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.startMinimized != value)
             {
-                settings.startMinimized = value;
+                changeSettings(s => s.startMinimized = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -91,9 +91,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.disconnectDelaySeconds != value)
             {
-                settings.disconnectDelaySeconds = value;
+                changeSettings(s => s.disconnectDelaySeconds = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -105,10 +104,9 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.requireExternalDisplay != value)
             {
-                settings.requireExternalDisplay = value;
+                changeSettings(s => s.requireExternalDisplay = value);
                 onPropertyChanged();
                 onPropertyChanged(nameof(externalDisplayNote));
-                notifySettingsChanged();
             }
         }
     }
@@ -124,9 +122,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.ignoreVirtualDisplays != value)
             {
-                settings.ignoreVirtualDisplays = value;
+                changeSettings(s => s.ignoreVirtualDisplays = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -138,9 +135,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.ignoreWirelessDisplays != value)
             {
-                settings.ignoreWirelessDisplays = value;
+                changeSettings(s => s.ignoreWirelessDisplays = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -152,10 +148,9 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.onlySelectedDisplaysTrigger != value)
             {
-                settings.onlySelectedDisplaysTrigger = value;
+                changeSettings(s => s.onlySelectedDisplaysTrigger = value);
                 onPropertyChanged();
                 onPropertyChanged(nameof(displaySelectionNote));
-                notifySettingsChanged();
             }
         }
     }
@@ -194,19 +189,17 @@ public class settingsViewModel : baseViewModel
 
     private void onDisplaySelectionToggled(string devicePath, bool isChecked)
     {
-        if (isChecked)
+        changeSettings(s =>
         {
-            if (!settings.allowedDisplayPaths.Contains(devicePath))
+            if (!isChecked)
             {
-                settings.allowedDisplayPaths.Add(devicePath);
+                s.allowedDisplayPaths.Remove(devicePath);
             }
-        }
-        else
-        {
-            settings.allowedDisplayPaths.Remove(devicePath);
-        }
-
-        notifySettingsChanged();
+            else if (!s.allowedDisplayPaths.Contains(devicePath))
+            {
+                s.allowedDisplayPaths.Add(devicePath);
+            }
+        });
     }
 
     public string displaySelectionNote => settings.onlySelectedDisplaysTrigger
@@ -220,11 +213,10 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.sleepOnDisconnectWithLidClosed != value)
             {
-                settings.sleepOnDisconnectWithLidClosed = value;
+                changeSettings(s => s.sleepOnDisconnectWithLidClosed = value);
                 onPropertyChanged();
                 onPropertyChanged(nameof(isDisconnectDelayEnabled));
                 onPropertyChanged(nameof(disconnectDelayNote));
-                notifySettingsChanged();
             }
         }
     }
@@ -233,26 +225,36 @@ public class settingsViewModel : baseViewModel
 
     public string disconnectDelayNote => settings.sleepOnDisconnectWithLidClosed
         ? "Grace delay before putting laptop to sleep when the external display or charger disconnects with lid closed."
-        : "Not applicable: Sleep on disconnect is turned off.";
+        : "The laptop sleeps immediately on disconnect unless Amphetawin is active.";
 
     public bool amphetawinEnabled
     {
         get => settings.amphetawinUntilUtc.HasValue && settings.amphetawinUntilUtc.Value > DateTime.UtcNow;
         set
         {
-            var wasEnabled = settings.amphetawinUntilUtc.HasValue && settings.amphetawinUntilUtc.Value > DateTime.UtcNow;
-            if (wasEnabled != value)
+            if (amphetawinEnabled != value)
             {
-                settings.amphetawinUntilUtc = value
-                    ? (settings.amphetawinInfinite ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(Math.Max(1, settings.amphetawinMinutes)))
-                    : null;
-                settings.autoAmphetawinOwned = false;
-                amphetawinPendingSave = true;
+                setManualSession(value, settings.amphetawinInfinite);
                 onPropertyChanged();
                 onPropertyChanged(nameof(amphetawinNote));
-                notifySettingsChanged();
             }
         }
+    }
+
+    private void setManualSession(bool enabled, bool infinite)
+    {
+        DateTime? until = enabled
+            ? (infinite ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(Math.Max(1, settings.amphetawinMinutes)))
+            : null;
+        changeSettings(s =>
+        {
+            if (enabled)
+            {
+                s.amphetawinInfinite = infinite;
+            }
+            s.amphetawinUntilUtc = until;
+            s.autoAmphetawinOwned = false;
+        });
     }
 
     public bool amphetawinInfinite
@@ -265,20 +267,18 @@ public class settingsViewModel : baseViewModel
                 return;
             }
 
-            settings.amphetawinInfinite = value;
             if (amphetawinEnabled)
             {
-                settings.amphetawinUntilUtc = value
-                    ? DateTime.MaxValue
-                    : DateTime.UtcNow.AddMinutes(Math.Max(1, settings.amphetawinMinutes));
-                settings.autoAmphetawinOwned = false;
-                amphetawinPendingSave = true;
+                setManualSession(true, value);
+            }
+            else
+            {
+                changeSettings(s => s.amphetawinInfinite = value);
             }
 
             onPropertyChanged();
             onPropertyChanged(nameof(amphetawinTimed));
             onPropertyChanged(nameof(amphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -295,15 +295,17 @@ public class settingsViewModel : baseViewModel
             }
 
             var minutes = Math.Clamp(settings.amphetawinMinutes, 1, 1440);
-            settings.amphetawinDurationInHours = value;
-            settings.amphetawinMinutes = value
-                ? Math.Clamp((int)Math.Round(minutes / 60.0, MidpointRounding.AwayFromZero), 1, 24) * 60
-                : Math.Clamp(minutes, 1, 1440);
+            changeSettings(s =>
+            {
+                s.amphetawinDurationInHours = value;
+                s.amphetawinMinutes = value
+                    ? Math.Clamp((int)Math.Round(minutes / 60.0, MidpointRounding.AwayFromZero), 1, 24) * 60
+                    : minutes;
+            });
             onPropertyChanged();
             onPropertyChanged(nameof(amphetawinDurationUnit));
             onPropertyChanged(nameof(amphetawinDurationValue));
             onPropertyChanged(nameof(amphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -336,10 +338,9 @@ public class settingsViewModel : baseViewModel
                 return;
             }
 
-            settings.amphetawinMinutes = minutes;
+            changeSettings(s => s.amphetawinMinutes = minutes);
             onPropertyChanged();
             onPropertyChanged(nameof(amphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -367,10 +368,9 @@ public class settingsViewModel : baseViewModel
                 return;
             }
 
-            settings.autoAmphetawinEnabled = value;
+            changeSettings(s => s.autoAmphetawinEnabled = value);
             onPropertyChanged();
             onPropertyChanged(nameof(autoAmphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -392,12 +392,11 @@ public class settingsViewModel : baseViewModel
                 return;
             }
 
-            settings.autoAmphetawinInfinite = value;
+            changeSettings(s => s.autoAmphetawinInfinite = value);
             onPropertyChanged();
             onPropertyChanged(nameof(autoAmphetawinTimed));
             onPropertyChanged(nameof(autoAmphetawinNote));
             onPropertyChanged(nameof(autoAmphetawinBehaviorNote));
-            notifySettingsChanged();
         }
     }
 
@@ -424,16 +423,18 @@ public class settingsViewModel : baseViewModel
             }
 
             var minutes = Math.Clamp(settings.autoAmphetawinDurationMinutes, 1, 1440);
-            settings.autoAmphetawinDurationInHours = value;
-            settings.autoAmphetawinDurationMinutes = value
-                ? Math.Clamp((int)Math.Round(minutes / 60.0, MidpointRounding.AwayFromZero), 1, 24) * 60
-                : Math.Clamp(minutes, 1, 1440);
+            changeSettings(s =>
+            {
+                s.autoAmphetawinDurationInHours = value;
+                s.autoAmphetawinDurationMinutes = value
+                    ? Math.Clamp((int)Math.Round(minutes / 60.0, MidpointRounding.AwayFromZero), 1, 24) * 60
+                    : minutes;
+            });
             onPropertyChanged();
             onPropertyChanged(nameof(autoAmphetawinDurationUnit));
             onPropertyChanged(nameof(autoAmphetawinDurationValue));
             onPropertyChanged(nameof(autoAmphetawinDurationUnitLabel));
             onPropertyChanged(nameof(autoAmphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -466,10 +467,9 @@ public class settingsViewModel : baseViewModel
                 return;
             }
 
-            settings.autoAmphetawinDurationMinutes = minutes;
+            changeSettings(s => s.autoAmphetawinDurationMinutes = minutes);
             onPropertyChanged();
             onPropertyChanged(nameof(autoAmphetawinNote));
-            notifySettingsChanged();
         }
     }
 
@@ -507,33 +507,53 @@ public class settingsViewModel : baseViewModel
             return;
         }
 
-        settings.autoAmphetawinExecutablePath = normalized;
-        settings.autoAmphetawinProcessName = normalized == null ? null : Path.GetFileNameWithoutExtension(normalized);
+        var processName = normalized == null ? null : Path.GetFileNameWithoutExtension(normalized);
+        changeSettings(s =>
+        {
+            s.autoAmphetawinExecutablePath = normalized;
+            s.autoAmphetawinProcessName = processName;
+        });
         onPropertyChanged(nameof(autoAmphetawinAppDisplayName));
         onPropertyChanged(nameof(autoAmphetawinAppPath));
         onPropertyChanged(nameof(autoAmphetawinHasApp));
         onPropertyChanged(nameof(autoAmphetawinNote));
         onPropertyChanged(nameof(amphetawinNote));
-        notifySettingsChanged();
     }
 
-    public void refreshAmphetawinFromDisk()
+    public void refreshSettingsFromDisk()
     {
-        if (amphetawinPendingSave)
+        if (settingsManager.tryLoadSettings(out var fresh))
         {
-            return;
+            pendingChanges?.Invoke(fresh);
+            applySettings(fresh);
         }
+    }
 
-        var fresh = settingsManager.loadSettings();
-        if (settings.amphetawinUntilUtc == fresh.amphetawinUntilUtc && settings.autoAmphetawinOwned == fresh.autoAmphetawinOwned)
+    private void applySettings(appSettings fresh)
+    {
+        var previous = settings;
+        settings = fresh;
+        if (previous.activeProfile != fresh.activeProfile)
         {
-            return;
+            notifyProfileChanged();
         }
-
-        settings.amphetawinUntilUtc = fresh.amphetawinUntilUtc;
-        settings.autoAmphetawinOwned = fresh.autoAmphetawinOwned;
-        onPropertyChanged(nameof(amphetawinEnabled));
-        onPropertyChanged(nameof(amphetawinNote));
+        if (previous.enableClamshell != fresh.enableClamshell)
+        {
+            onPropertyChanged(nameof(enableClamshell));
+        }
+        if (previous.startWithWindows != fresh.startWithWindows)
+        {
+            onPropertyChanged(nameof(startWithWindows));
+        }
+        if (previous.amphetawinInfinite != fresh.amphetawinInfinite)
+        {
+            onPropertyChanged(nameof(amphetawinInfinite));
+            onPropertyChanged(nameof(amphetawinTimed));
+        }
+        if (previous.amphetawinUntilUtc != fresh.amphetawinUntilUtc || previous.autoAmphetawinOwned != fresh.autoAmphetawinOwned)
+        {
+            refreshAmphetawinState();
+        }
     }
 
     public int emergencyFallbackMinutes
@@ -544,9 +564,8 @@ public class settingsViewModel : baseViewModel
             var seconds = Math.Max(60, value * 60);
             if (settings.emergencyFallbackSeconds != seconds)
             {
-                settings.emergencyFallbackSeconds = seconds;
+                changeSettings(s => s.emergencyFallbackSeconds = seconds);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -560,9 +579,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.minimumBatteryThreshold != value)
             {
-                settings.minimumBatteryThreshold = value;
+                changeSettings(s => s.minimumBatteryThreshold = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -574,11 +592,10 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.customRequireAcPower != value)
             {
-                settings.customRequireAcPower = value;
+                changeSettings(s => s.customRequireAcPower = value);
                 onPropertyChanged();
                 onPropertyChanged(nameof(isCustomThresholdEnabled));
                 onPropertyChanged(nameof(batteryThresholdNote));
-                notifySettingsChanged();
             }
         }
     }
@@ -586,21 +603,7 @@ public class settingsViewModel : baseViewModel
     public bool isProfileCustom
     {
         get => settings.activeProfile == operationalProfileType.custom;
-        set
-        {
-            if (value)
-            {
-                settings.activeProfile = operationalProfileType.custom;
-                onPropertyChanged();
-                onPropertyChanged(nameof(isProfileSmartDocked));
-                onPropertyChanged(nameof(isProfileAcOnly));
-                onPropertyChanged(nameof(isProfileAlwaysClamshell));
-                onPropertyChanged(nameof(isBatteryThresholdEnabled));
-                onPropertyChanged(nameof(batteryThresholdNote));
-                onPropertyChanged(nameof(safetyBatteryThresholdNote));
-                notifySettingsChanged();
-            }
-        }
+        set => selectProfile(operationalProfileType.custom, value);
     }
 
     public bool isBatteryThresholdEnabled => settings.activeProfile == operationalProfileType.smartDocked;
@@ -623,61 +626,39 @@ public class settingsViewModel : baseViewModel
     public bool isProfileSmartDocked
     {
         get => settings.activeProfile == operationalProfileType.smartDocked;
-        set
-        {
-            if (value)
-            {
-                settings.activeProfile = operationalProfileType.smartDocked;
-                onPropertyChanged();
-                onPropertyChanged(nameof(isProfileAcOnly));
-                onPropertyChanged(nameof(isProfileAlwaysClamshell));
-                onPropertyChanged(nameof(isProfileCustom));
-                onPropertyChanged(nameof(isBatteryThresholdEnabled));
-                onPropertyChanged(nameof(batteryThresholdNote));
-                onPropertyChanged(nameof(safetyBatteryThresholdNote));
-                notifySettingsChanged();
-            }
-        }
+        set => selectProfile(operationalProfileType.smartDocked, value);
     }
 
     public bool isProfileAcOnly
     {
         get => settings.activeProfile == operationalProfileType.acOnly;
-        set
-        {
-            if (value)
-            {
-                settings.activeProfile = operationalProfileType.acOnly;
-                onPropertyChanged();
-                onPropertyChanged(nameof(isProfileSmartDocked));
-                onPropertyChanged(nameof(isProfileAlwaysClamshell));
-                onPropertyChanged(nameof(isProfileCustom));
-                onPropertyChanged(nameof(isBatteryThresholdEnabled));
-                onPropertyChanged(nameof(batteryThresholdNote));
-                onPropertyChanged(nameof(safetyBatteryThresholdNote));
-                notifySettingsChanged();
-            }
-        }
+        set => selectProfile(operationalProfileType.acOnly, value);
     }
 
     public bool isProfileAlwaysClamshell
     {
         get => settings.activeProfile == operationalProfileType.alwaysClamshell;
-        set
+        set => selectProfile(operationalProfileType.alwaysClamshell, value);
+    }
+
+    private void selectProfile(operationalProfileType profile, bool selected)
+    {
+        if (selected && settings.activeProfile != profile)
         {
-            if (value)
-            {
-                settings.activeProfile = operationalProfileType.alwaysClamshell;
-                onPropertyChanged();
-                onPropertyChanged(nameof(isProfileSmartDocked));
-                onPropertyChanged(nameof(isProfileAcOnly));
-                onPropertyChanged(nameof(isProfileCustom));
-                onPropertyChanged(nameof(isBatteryThresholdEnabled));
-                onPropertyChanged(nameof(batteryThresholdNote));
-                onPropertyChanged(nameof(safetyBatteryThresholdNote));
-                notifySettingsChanged();
-            }
+            changeSettings(s => s.activeProfile = profile);
+            notifyProfileChanged();
         }
+    }
+
+    private void notifyProfileChanged()
+    {
+        onPropertyChanged(nameof(isProfileSmartDocked));
+        onPropertyChanged(nameof(isProfileAcOnly));
+        onPropertyChanged(nameof(isProfileAlwaysClamshell));
+        onPropertyChanged(nameof(isProfileCustom));
+        onPropertyChanged(nameof(isBatteryThresholdEnabled));
+        onPropertyChanged(nameof(batteryThresholdNote));
+        onPropertyChanged(nameof(safetyBatteryThresholdNote));
     }
 
     public bool autoCheckForUpdates
@@ -687,9 +668,8 @@ public class settingsViewModel : baseViewModel
         {
             if (settings.autoCheckForUpdates != value)
             {
-                settings.autoCheckForUpdates = value;
+                changeSettings(s => s.autoCheckForUpdates = value);
                 onPropertyChanged();
-                notifySettingsChanged();
             }
         }
     }
@@ -721,8 +701,8 @@ public class settingsViewModel : baseViewModel
             var cleanVer = appVersion.Split('-')[0];
             var currentVer = Version.TryParse(cleanVer, out var parsed) ? parsed : new Version(1, 0, 1);
             var result = await updateCheckerInstance.checkForUpdatesAsync(currentVer);
-            settings.lastUpdateCheckUtc = DateTime.UtcNow;
-            notifySettingsChanged();
+            var now = DateTime.UtcNow;
+            changeSettings(s => s.lastUpdateCheckUtc = now);
 
             if (result.isUpdateAvailable && result.latestVersion != null)
             {
@@ -756,11 +736,31 @@ public class settingsViewModel : baseViewModel
         }
     }
 
-    public void save()
+    public void save(bool recover = false)
     {
         saveTimer.Stop();
-        refreshAmphetawinFromDisk();
-        flushSettings();
+        if (pendingChanges == null)
+        {
+            return;
+        }
+
+        var saved = recover
+            ? settingsManager.recoverSettings(pendingChanges)
+            : settingsManager.updateSettings(pendingChanges);
+        pendingChanges = null;
+        applySettings(saved);
+        if (recover)
+        {
+            onPropertyChanged(string.Empty);
+            refreshDisplayList();
+        }
+    }
+
+    public void discardChanges()
+    {
+        saveTimer.Stop();
+        pendingChanges = null;
+        settings = settingsManager.loadSettings();
     }
 
     private static string getAppVersion()
@@ -769,22 +769,11 @@ public class settingsViewModel : baseViewModel
         return version == null ? "?" : $"{version.Major}.{version.Minor}.{version.Build}";
     }
 
-    private void notifySettingsChanged()
+    private void changeSettings(Action<appSettings> mutate)
     {
-        hasPendingSave = true;
+        mutate(settings);
+        pendingChanges += mutate;
         saveTimer.Stop();
         saveTimer.Start();
-    }
-
-    private void flushSettings()
-    {
-        if (!hasPendingSave)
-        {
-            return;
-        }
-
-        hasPendingSave = false;
-        amphetawinPendingSave = false;
-        settingsManager.saveSettings(settings);
     }
 }

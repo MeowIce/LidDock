@@ -92,10 +92,11 @@ public static class nativeMethods
         ref Guid schemeGuid);
 
     [DllImport("powrprof.dll", EntryPoint = "SetSuspendState")]
+    [return: MarshalAs(UnmanagedType.U1)]
     public static extern bool setSuspendState(
-        bool hibernate,
-        bool forceCritical,
-        bool disableWakeEvent);
+        [MarshalAs(UnmanagedType.U1)] bool hibernate,
+        [MarshalAs(UnmanagedType.U1)] bool forceCritical,
+        [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
 
     [DllImport("kernel32.dll", EntryPoint = "SetThreadExecutionState")]
     public static extern uint setThreadExecutionState(

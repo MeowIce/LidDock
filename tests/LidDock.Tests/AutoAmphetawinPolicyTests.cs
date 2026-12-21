@@ -1,5 +1,7 @@
 using System;
 using LidDock.Core.Services;
+using LidDock.Daemon;
+using System.Diagnostics;
 using Xunit;
 
 namespace LidDock.Tests;
@@ -7,6 +9,25 @@ namespace LidDock.Tests;
 public class AutoAmphetawinPolicyTests
 {
     private static readonly DateTime now = new DateTime(2026, 10, 19, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void dottedProcessNameDoesNotMatchRunningPrefix()
+    {
+        using var current = Process.GetCurrentProcess();
+        Assert.True(autoAmphetawinManager.isProcessRunning(current.ProcessName));
+        Assert.False(autoAmphetawinManager.isProcessRunning(current.ProcessName + ".other"));
+    }
+
+    [Fact]
+    public async Task expiryNotifiesTrayAfterClearingSession()
+    {
+        using var manager = new keepAwakeManager();
+        var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.onExpired += () => expired.TrySetResult(manager.isActive);
+        manager.refresh(DateTime.MaxValue);
+        manager.refresh(DateTime.UtcNow.AddMilliseconds(250));
+        Assert.False(await expired.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
 
     [Fact]
     public void startsWhenTargetAppLaunches()

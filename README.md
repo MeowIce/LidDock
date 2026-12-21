@@ -32,9 +32,11 @@ LidDock solves this forever. Just set it and forget it. It will do its job.
 ## What It Does
 
 When an external monitor is plugged in, closing your laptop lid keeps your machine awake (Do Nothing).
-When you unplug the monitor, your laptop automatically reverts to sleeping when closed (Sleep).
+When you unplug the monitor, LidDock restores the original lid actions for the power plan it changed. If Windows cannot restore them, LidDock keeps the backup for another attempt.
 
-If an abrupt disconnect occurs while the lid remains closed (for example, kicking out your USB-C dock cable), LidDock activates a configurable Safety Grace Period (3 to 30 seconds). If no monitor reconnects within that window, it actively initiates system sleep to eliminate overheating and battery drain.
+If the display disconnects while the lid is closed, LidDock waits 5 seconds by default (adjustable from 3 to 30 seconds). Reconnecting a suitable display or opening the lid cancels the countdown. Turning off **Enable grace period before sleep on disconnect** requests sleep immediately unless Amphetawin is active. Changing settings cannot extend the emergency deadline for an ongoing disconnect.
+
+If Windows rejects sleep, LidDock warns you and retries once after one second. If the tray says **Sleep Failed**, open the lid and check the laptop before putting it in a bag.
 
 ---
 
@@ -110,11 +112,11 @@ LidDock is structured into modular layers:
 
 ## Uninstallation
 
-LidDock guarantees zero system residue:
+To uninstall LidDock:
 
 1. Open **Windows Settings** -> **Apps** -> **Installed Apps** (or search **Uninstall LidDock** from Start Menu).
 2. Select **Uninstall**.
-3. The uninstaller automatically restores your original Windows Lid Close power scheme, removes startup registry entries, and cleans up all application data.
+3. The uninstaller restores the original lid actions, removes startup entries, and clears application data. If restoration fails, the power backup remains under `HKCU\Software\LidDock\Backup`.
 
 ---
 

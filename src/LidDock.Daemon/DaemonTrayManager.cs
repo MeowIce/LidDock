@@ -271,6 +271,7 @@ public class daemonTrayManager : IDisposable
             clamshellState.dockedLidOpen => 0x00D08000,
             clamshellState.disconnectPending => 0x0000A5FF,
             clamshellState.enteringSleep => 0x00800080,
+            clamshellState.sleepFailed => 0x000000FF,
             _ => 0x00808080
         };
 

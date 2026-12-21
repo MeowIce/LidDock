@@ -204,10 +204,19 @@ public static class nativeTrayMenu
 
     private static void changeSettings(clamshellStateMachine stateMachine, Action<appSettings> mutate)
     {
-        var settings = settingsManager.loadSettings();
-        mutate(settings);
-        stateMachine.updateSettings(settings);
-        settingsManager.saveSettings(settings);
+        appSettings saved;
+        try
+        {
+            saved = settingsManager.updateSettings(mutate);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            nativeMethods.messageBox(IntPtr.Zero,
+                $"LidDock could not save your changes.\n{ex.Message}\nOpen Settings to retry or recover the file.",
+                "Settings not saved", 0x00000010);
+            return;
+        }
+        stateMachine.updateSettings(saved);
     }
 
     private static void startAmphetawinSession(clamshellStateMachine stateMachine, int? minutes)

@@ -7,7 +7,7 @@ public interface iPowerSchemeManager : IDisposable
     void backupOriginalSettings();
     bool applyClamshellAction(bool enableClamshell, bool applyToBattery);
     void restoreOriginalSettings();
-    void triggerImmediateSleep();
+    bool triggerImmediateSleep();
     uint? getOriginalAcLidAction();
     uint? getOriginalDcLidAction();
     uint? getCurrentAcLidAction();

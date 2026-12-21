@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -8,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Navigation;
 using LidDock.App.Helpers;
 using LidDock.App.ViewModels;
+using LidDock.Core.Models;
 using LidDock.Windows.Native;
 using Microsoft.Win32;
 
@@ -22,6 +24,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         viewModel.PropertyChanged += onViewModelPropertyChanged;
+        viewModel.saveRequested += onSaveRequested;
         if (viewModel.onlySelectedDisplaysTrigger)
         {
             displaySelectionPanel.MaxHeight = double.PositiveInfinity;
@@ -56,7 +59,7 @@ public partial class SettingsWindow : Window
 
         if (settingsChangedMessage != 0 && msg == (int)settingsChangedMessage)
         {
-            (DataContext as settingsViewModel)?.refreshAmphetawinFromDisk();
+            (DataContext as settingsViewModel)?.refreshSettingsFromDisk();
         }
         return IntPtr.Zero;
     }
@@ -84,7 +87,6 @@ public partial class SettingsWindow : Window
 
     private void onCloseClicked(object sender, RoutedEventArgs e)
     {
-        (DataContext as settingsViewModel)?.save();
         Close();
     }
 
@@ -100,8 +102,8 @@ public partial class SettingsWindow : Window
     {
         if (DataContext is settingsViewModel vm)
         {
+            vm.refreshSettingsFromDisk();
             vm.refreshDisplayList();
-            vm.refreshAmphetawinFromDisk();
             vm.refreshAmphetawinState();
         }
     }
@@ -129,7 +131,7 @@ public partial class SettingsWindow : Window
 
     private void onViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(settingsViewModel.onlySelectedDisplaysTrigger))
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(settingsViewModel.onlySelectedDisplaysTrigger))
         {
             animateDisplaySelection((DataContext as settingsViewModel)?.onlySelectedDisplaysTrigger == true);
         }
@@ -166,9 +168,65 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void onSaveRequested() => saveChanges(false);
+
+    private bool saveChanges(bool closing)
+    {
+        if (DataContext is not settingsViewModel vm)
+        {
+            return true;
+        }
+
+        try
+        {
+            try
+            {
+                vm.save();
+                return true;
+            }
+            catch (damagedSettingsException ex)
+            {
+                var choice = MessageBox.Show(this,
+                    $"{ex.Message}\n\nBack up the original file and reset settings to defaults with your pending changes?",
+                    "Recover LidDock settings", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                if (choice == MessageBoxResult.Yes)
+                {
+                    vm.save(recover: true);
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"LidDock could not save your settings.\n{ex.Message}",
+                "Settings not saved", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        if (closing && MessageBox.Show(this, "Close without saving your pending changes?", "Settings not saved",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+        {
+            vm.discardChanges();
+            return true;
+        }
+        return false;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!e.Cancel)
+        {
+            e.Cancel = !saveChanges(true);
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
-        (DataContext as settingsViewModel)?.save();
+        if (DataContext is settingsViewModel vm)
+        {
+            vm.saveRequested -= onSaveRequested;
+            vm.PropertyChanged -= onViewModelPropertyChanged;
+        }
         Task.Run(memoryOptimizer.trimWorkingSet);
         base.OnClosed(e);
     }

@@ -243,7 +243,11 @@ public class diagnosticsViewModel : baseViewModel
     {
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
-            stateMachine.updateSettings(settingsManager.loadSettings());
+            if (!settingsManager.tryLoadSettings(out var currentSettings))
+            {
+                return;
+            }
+            stateMachine.updateSettings(currentSettings);
             var acAction = powerSchemeManager.getCurrentAcLidAction();
             powerPlanSummary = formatLidActionSummary(acAction);
             clamshellState = stateMachine.getCurrentState();

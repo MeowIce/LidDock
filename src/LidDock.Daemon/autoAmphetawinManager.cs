@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using LidDock.Core.Models;
 using LidDock.Core.Services;
@@ -11,7 +10,7 @@ public class autoAmphetawinManager : IDisposable
 {
     private const int pollIntervalMs = 5000;
     private readonly object syncLock = new object();
-    private readonly Action<DateTime?> apply;
+    private readonly Action<appSettings, DateTime?> apply;
     private Timer? timer;
     private appSettings settings = new appSettings();
     private bool wasTargetRunning;
@@ -23,7 +22,7 @@ public class autoAmphetawinManager : IDisposable
     private bool polling;
     private bool disposed;
 
-    public autoAmphetawinManager(Action<DateTime?> apply)
+    public autoAmphetawinManager(Action<appSettings, DateTime?> apply)
     {
         this.apply = apply;
     }
@@ -100,7 +99,7 @@ public class autoAmphetawinManager : IDisposable
 
         if (stop)
         {
-            apply(null);
+            apply(newSettings, null);
         }
     }
 
@@ -165,13 +164,9 @@ public class autoAmphetawinManager : IDisposable
                 }
             }
 
-            if (decision.action == autoAmphetawinAction.start)
+            if (decision.action != autoAmphetawinAction.none)
             {
-                apply(decision.untilUtc);
-            }
-            else if (decision.action == autoAmphetawinAction.stop)
-            {
-                apply(null);
+                apply(snapshot, decision.untilUtc);
             }
         }
         catch
@@ -186,22 +181,16 @@ public class autoAmphetawinManager : IDisposable
         }
     }
 
-    private static bool isProcessRunning(string? processName)
+    internal static bool isProcessRunning(string? processName)
     {
         if (string.IsNullOrWhiteSpace(processName))
         {
             return false;
         }
 
-        var name = Path.GetFileNameWithoutExtension(processName);
-        if (string.IsNullOrEmpty(name))
-        {
-            return false;
-        }
-
         try
         {
-            var matches = Process.GetProcessesByName(name);
+            var matches = Process.GetProcessesByName(processName);
             try
             {
                 return matches.Length > 0;

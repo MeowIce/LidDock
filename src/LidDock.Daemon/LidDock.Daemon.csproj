@@ -37,6 +37,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LidDock.Core\LidDock.Core.csproj" />
+    <InternalsVisibleTo Include="LidDock.Tests" />
     <ProjectReference Include="..\LidDock.Windows\LidDock.Windows.csproj" />
     <ProjectReference Include="..\LidDock.Diagnostics\LidDock.Diagnostics.csproj" />
   </ItemGroup>

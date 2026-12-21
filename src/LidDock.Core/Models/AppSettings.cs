@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace LidDock.Core.Models;
 
 public enum operationalProfileType
@@ -37,4 +40,7 @@ public class appSettings
     public bool autoAmphetawinDurationInHours { get; set; } = false;
     public bool autoAmphetawinOwned { get; set; } = false;
     public int emergencyFallbackSeconds { get; set; } = 1800;
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? additionalSettings { get; set; }
 }

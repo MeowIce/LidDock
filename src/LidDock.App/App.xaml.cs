@@ -24,7 +24,6 @@ public partial class App : Application
     private displayWatcher? displayWatcher;
     private lidWatcher? lidWatcher;
     private powerWatcher? powerWatcher;
-    private appSettings appSettings = new appSettings();
     private settingsViewModel? settingsVm;
     private SettingsWindow? settingsWindowInstance;
     private DiagnosticsWindow? diagnosticsWindowInstance;
@@ -49,7 +48,8 @@ public partial class App : Application
 
             if (e.Args.Contains("--uninstall"))
             {
-                settingsManager.performUninstall(e.Args.Contains("--keep-settings"));
+                using var manager = new powerSchemeManager();
+                settingsManager.performUninstall(e.Args.Contains("--keep-settings"), keepPowerBackup: !manager.tryRestoreOriginalSettings());
                 Shutdown();
                 Environment.Exit(0);
                 return;
@@ -65,8 +65,7 @@ public partial class App : Application
 
             ensureDaemonRunning();
 
-            appSettings = settingsManager.loadSettings();
-            settingsVm = new settingsViewModel(appSettings);
+            settingsVm = new settingsViewModel(settingsManager.loadSettings());
             startActivationListener();
 
             if (e.Args.Contains("--diagnostics"))
@@ -231,16 +230,14 @@ public partial class App : Application
         if (powerManager == null)
         {
             powerManager = new powerSchemeManager();
-            stateMachine = new clamshellStateMachine(new readOnlyPowerSchemeManager(powerManager));
+            stateMachine = new clamshellStateMachine(new readOnlyPowerSchemeManager(powerManager), settingsManager.loadSettings());
             displayWatcher = new displayWatcher();
             lidWatcher = new lidWatcher();
             powerWatcher = new powerWatcher();
 
-            displayWatcher.onDisplaysChanged += d => stateMachine.updateDisplays(d);
+            displayWatcher.onDisplaysChanged += d => stateMachine.updateDisplays(d, displayWatcher.detectionFailed);
             powerWatcher.onPowerStatusChanged += p => stateMachine.updatePowerInfo(p);
             lidWatcher.onLidStateChanged += l => stateMachine.updateLidState(l);
-
-            stateMachine.updateSettings(appSettings);
 
             displayWatcher.notifyDisplayConfigurationChanged();
             powerWatcher.notifyPowerStatusChanged();

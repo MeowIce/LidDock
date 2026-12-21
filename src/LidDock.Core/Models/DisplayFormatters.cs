@@ -11,6 +11,7 @@ public static class displayFormatters
             clamshellState.clamshellActive => "Clamshell Active",
             clamshellState.disconnectPending => "Disconnect Grace Period",
             clamshellState.enteringSleep => "Entering Sleep Mode",
+            clamshellState.sleepFailed => "Sleep Failed",
             _ => "Unknown"
         };
     }
@@ -40,7 +41,11 @@ public static class displayFormatters
     {
         return tech switch
         {
+            displayTechnology.vga => "VGA",
+            displayTechnology.sVideo => "S-Video",
+            displayTechnology.dvi => "DVI",
             displayTechnology.hdmi => "HDMI",
+            displayTechnology.lvds => "LVDS (Internal)",
             displayTechnology.displayPortExternal => "DisplayPort",
             displayTechnology.displayPortEmbedded => "eDP (Internal)",
             displayTechnology.internalDisplay => "Internal Display",
@@ -49,7 +54,6 @@ public static class displayFormatters
             displayTechnology.indirectWired => "USB-C / Thunderbolt Dock",
             displayTechnology.indirectVirtual => "Virtual Display Driver",
             displayTechnology.miracast => "Wireless (Miracast)",
-            displayTechnology.dvi => "DVI",
             _ => "External Monitor"
         };
     }

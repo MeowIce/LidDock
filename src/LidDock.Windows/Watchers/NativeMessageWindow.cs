@@ -67,6 +67,7 @@ public class nativeMessageWindow : IDisposable
     private IntPtr lidNotificationHandle = IntPtr.Zero;
     private IntPtr powerNotificationHandle = IntPtr.Zero;
     private IntPtr batteryNotificationHandle = IntPtr.Zero;
+    private IntPtr schemeNotificationHandle;
     private uint taskbarCreatedMessage;
     private uint settingsChangedMessage;
 
@@ -134,6 +135,10 @@ public class nativeMessageWindow : IDisposable
                 windowHandle,
                 ref batteryGuid,
                 nativeConstants.deviceNotifyWindowHandle);
+
+            var schemeGuid = nativeConstants.guidActivePowerScheme;
+            schemeNotificationHandle = nativeMethods.registerPowerSettingNotification(
+                windowHandle, ref schemeGuid, nativeConstants.deviceNotifyWindowHandle);
 
             taskbarCreatedMessage = nativeMethods.registerWindowMessage("TaskbarCreated");
             settingsChangedMessage = nativeMethods.registerWindowMessage("LidDock_SettingsChanged_Event");
@@ -212,6 +217,7 @@ public class nativeMessageWindow : IDisposable
                         return IntPtr.Zero;
                     }
                     else if (setting.powerSetting == nativeConstants.guidAcdcPowerSource ||
+                             setting.powerSetting == nativeConstants.guidActivePowerScheme ||
                              setting.powerSetting == nativeConstants.guidBatteryPercentageRemaining)
                     {
                         onPowerSourceChangedMessage?.Invoke();
@@ -241,6 +247,12 @@ public class nativeMessageWindow : IDisposable
         {
             nativeMethods.unregisterPowerSettingNotification(powerNotificationHandle);
             powerNotificationHandle = IntPtr.Zero;
+        }
+
+        if (schemeNotificationHandle != IntPtr.Zero)
+        {
+            nativeMethods.unregisterPowerSettingNotification(schemeNotificationHandle);
+            schemeNotificationHandle = IntPtr.Zero;
         }
 
         if (batteryNotificationHandle != IntPtr.Zero)

@@ -21,6 +21,7 @@ internal static class Program
     private static powerSchemeManager? powerManager;
     private static clamshellStateMachine? stateMachine;
     private static displayWatcher? displayWatcher;
+    private static IReadOnlyList<physicalDisplayInfo> currentDisplays = Array.Empty<physicalDisplayInfo>();
     private static lidWatcher? lidWatcher;
     private static powerWatcher? powerWatcher;
     private static nativeMessageWindow? nativeWindow;
@@ -32,6 +33,8 @@ internal static class Program
     private static CancellationTokenSource? workingSetTrimCts;
     private static Timer? maintenanceTimer;
     private static readonly object syncRoot = new object();
+    private const int wmRefreshTray = 0x8001;
+    private const int wmReloadSettings = 0x8002;
 
     [STAThread]
     static void Main(string[] args)
@@ -52,7 +55,11 @@ internal static class Program
             return;
         }
 
-        appSettings = settingsManager.loadSettings();
+        var settingsLoaded = settingsManager.tryLoadSettings(out appSettings);
+        if (!settingsLoaded)
+        {
+            appSettings = new appSettings { enableClamshell = false, autoCheckForUpdates = false };
+        }
 
         try
         {
@@ -60,17 +67,18 @@ internal static class Program
             var permanentPath = settingsManager.getPermanentDaemonPath();
             using var liddockKey = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\LidDock");
             liddockKey?.SetValue("DaemonPath", permanentPath);
-            settingsManager.updateAutoStartRegistry(appSettings.startWithWindows);
+            if (settingsLoaded)
+            {
+                settingsManager.updateAutoStartRegistry(appSettings.startWithWindows);
+            }
         }
         catch
         {
         }
 
-        powerManager = new powerSchemeManager();
-        powerManager.backupOriginalSettings();
-        powerManager.restoreOnDispose = true;
+        powerManager = new powerSchemeManager { restoreOnDispose = true };
 
-        stateMachine = new clamshellStateMachine(powerManager);
+        stateMachine = new clamshellStateMachine(powerManager, appSettings);
         displayWatcher = new displayWatcher();
         lidWatcher = new lidWatcher();
         powerWatcher = new powerWatcher();
@@ -81,10 +89,26 @@ internal static class Program
 
         nativeWindow.initialize();
         trayManager.initialize(nativeWindow.handle);
+        if (!settingsLoaded)
+        {
+            trayManager.showToastNotification("LidDock", "Cannot read settings. Clamshell mode is disabled until settings are restored.");
+        }
+        keepAwake.onExpired += () => nativeMethods.postMessage(nativeWindow.handle, wmRefreshTray, IntPtr.Zero, IntPtr.Zero);
 
         nativeWindow.onGenericMessage += (msg, wParam, lParam) =>
         {
-            trayManager?.handleWindowMessage(msg, wParam, lParam, appSettings, stateMachine, exitDaemon);
+            if (msg == wmRefreshTray)
+            {
+                updateTrayDisplay();
+            }
+            else if (msg == wmReloadSettings)
+            {
+                onSettingsFileChanged();
+            }
+            else
+            {
+                trayManager?.handleWindowMessage(msg, wParam, lParam, appSettings, stateMachine, exitDaemon);
+            }
         };
 
         trayManager.onInteractionCompleted += () => scheduleWorkingSetTrim(1500);
@@ -182,7 +206,8 @@ internal static class Program
         displayWatcher.onDisplaysChanged += displays =>
         {
             var previousState = stateMachine.getCurrentState();
-            stateMachine.updateDisplays(displays);
+            currentDisplays = displays;
+            stateMachine.updateDisplays(displays, displayWatcher.detectionFailed);
             if (stateMachine.getCurrentState() == previousState)
             {
                 updateTrayDisplay();
@@ -267,8 +292,8 @@ internal static class Program
         }
 
         nativeWindow.refreshLidNotification();
-        displayWatcher.notifyDisplayConfigurationChanged();
         powerWatcher.notifyPowerStatusChanged();
+        displayWatcher.notifyDisplayConfigurationChanged();
         stateMachine.updateLidState(lidWatcher.queryLidState());
         updateTrayDisplay();
     }
@@ -281,8 +306,7 @@ internal static class Program
         }
 
         var state = stateMachine.getCurrentState();
-        var displays = displayWatcher.queryConnectedDisplays();
-        var extDisplay = displays.FirstOrDefault(d => !d.isInternal && !d.isVirtual);
+        var extDisplay = currentDisplays.FirstOrDefault(d => !d.isInternal && !d.isVirtual);
         var monitorName = extDisplay != null ? $"{extDisplay.friendlyName} ({extDisplay.formattedTechnology})" : "None Detected";
         var lid = lidWatcher.queryLidState();
         var power = powerWatcher.queryPowerStatus();
@@ -313,9 +337,9 @@ internal static class Program
                     EnableRaisingEvents = true
                 };
 
-                settingsWatcher.Changed += (s, e) => onSettingsFileChanged();
-                settingsWatcher.Created += (s, e) => onSettingsFileChanged();
-                settingsWatcher.Renamed += (s, e) => onSettingsFileChanged();
+                settingsWatcher.Changed += queueSettingsReload;
+                settingsWatcher.Created += queueSettingsReload;
+                settingsWatcher.Renamed += queueSettingsReload;
             }
         }
         catch
@@ -323,16 +347,25 @@ internal static class Program
         }
     }
 
+    private static void queueSettingsReload(object sender, FileSystemEventArgs args)
+    {
+        if (nativeWindow?.handle is IntPtr handle && handle != IntPtr.Zero)
+        {
+            nativeMethods.postMessage(handle, wmReloadSettings, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
     private static void onSettingsFileChanged()
     {
         try
         {
-            diagnosticsLogger.instance.logInfo("Daemon Event: Settings applied");
-            var newSettings = settingsManager.loadSettings();
-            lock (syncRoot)
+            if (!settingsManager.tryLoadSettings(out var newSettings))
             {
-                appSettings = newSettings;
+                diagnosticsLogger.instance.logWarning("Unable to read settings. Keeping the last applied configuration.");
+                return;
             }
+            diagnosticsLogger.instance.logInfo("Daemon Event: Settings applied");
+            appSettings = newSettings;
 
             stateMachine?.updateSettings(newSettings);
             autoAmphetawin?.update(newSettings);
@@ -345,21 +378,29 @@ internal static class Program
         }
     }
 
-    private static void applyAutoAmphetawin(DateTime? untilUtc)
+    private static void applyAutoAmphetawin(appSettings snapshot, DateTime? untilUtc)
     {
-        var current = settingsManager.loadSettings();
-        current.amphetawinUntilUtc = untilUtc;
-        current.autoAmphetawinOwned = untilUtc.HasValue;
-        lock (syncRoot)
+        try
         {
-            appSettings = current;
+            settingsManager.updateSettings(current =>
+            {
+                if (current.amphetawinUntilUtc != snapshot.amphetawinUntilUtc ||
+                    current.autoAmphetawinOwned != snapshot.autoAmphetawinOwned ||
+                    current.autoAmphetawinEnabled != snapshot.autoAmphetawinEnabled ||
+                    current.autoAmphetawinProcessName != snapshot.autoAmphetawinProcessName ||
+                    (!untilUtc.HasValue && !current.autoAmphetawinOwned))
+                {
+                    return;
+                }
+                current.amphetawinUntilUtc = untilUtc;
+                current.autoAmphetawinOwned = untilUtc.HasValue;
+            });
         }
-
-        stateMachine?.updateSettings(current);
-        refreshKeepAwake();
-        updateTrayDisplay();
-        settingsManager.saveSettings(current);
-        autoAmphetawin?.update(current);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            diagnosticsLogger.instance.logWarning($"Could not save Amphetawin: {ex.Message}");
+            trayManager?.showToastNotification("LidDock", "Could not save the automatic Amphetawin session.");
+        }
     }
 
     private static void scheduleWorkingSetTrim(int delayMs)
@@ -430,8 +471,7 @@ internal static class Program
                 var currentVer = typeof(Program).Assembly.GetName().Version ?? new Version(1, 0, 0);
                 var result = await checker.checkForUpdatesAsync(currentVer);
 
-                appSettings.lastUpdateCheckUtc = now;
-                settingsManager.saveSettings(appSettings);
+                settingsManager.updateSettings(current => current.lastUpdateCheckUtc = now);
 
                 if (result.isUpdateAvailable && result.latestVersion != null)
                 {
@@ -441,8 +481,9 @@ internal static class Program
                         false);
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                diagnosticsLogger.instance.logWarning($"Could not save update check time: {ex.Message}");
             }
             finally
             {
@@ -453,6 +494,7 @@ internal static class Program
 
     private static void cleanup()
     {
+        displayWatcher?.dispose();
         maintenanceTimer?.Dispose();
         settingsWatcher?.Dispose();
         workingSetTrimCts?.Cancel();
@@ -507,10 +549,11 @@ internal static class Program
         {
         }
 
+        var restored = false;
         try
         {
             using var pm = new powerSchemeManager();
-            pm.restoreOriginalSettings();
+            restored = pm.tryRestoreOriginalSettings();
         }
         catch
         {
@@ -518,7 +561,7 @@ internal static class Program
 
         try
         {
-            settingsManager.performUninstall(keepSettings);
+            settingsManager.performUninstall(keepSettings, keepPowerBackup: !restored);
         }
         catch
         {
@@ -528,9 +571,10 @@ internal static class Program
         {
             nativeMethods.messageBox(
                 IntPtr.Zero,
-                "LidDock has been completely removed and Windows power settings restored.",
+                restored ? "LidDock has been completely removed and Windows power settings restored."
+                         : "Windows power settings could not be restored. The power backup was retained.",
                 "LidDock Uninstaller",
-                0x00000040);
+                restored ? 0x00000040u : 0x00000030u);
         }
     }
 }
