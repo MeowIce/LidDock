@@ -38,7 +38,57 @@ public class settingsViewModel : baseViewModel
     public string appVersion { get; } = getAppVersion();
     public string author => "MeowIce";
     public string githubUrl => "https://github.com/MeowIce/LidDock";
-    public string[] durationUnitOptions { get; } = { "Minutes", "Hours" };
+    public bool[] durationUnitOptions { get; } = [false, true];
+
+    public bool useEnglish
+    {
+        get => !useVietnamese;
+        set
+        {
+            if (value)
+            {
+                useVietnamese = false;
+            }
+        }
+    }
+
+    public bool useVietnamese
+    {
+        get => settings.useVietnamese;
+        set
+        {
+            if (settings.useVietnamese != value)
+            {
+                changeSettings(s => s.useVietnamese = value);
+                notifyLanguageChanged();
+            }
+        }
+    }
+
+    private void notifyLanguageChanged()
+    {
+        uiText.vietnamese = useVietnamese;
+        onPropertyChanged(nameof(useEnglish));
+        onPropertyChanged(nameof(useVietnamese));
+        onPropertyChanged(nameof(autoAmphetawinDurationUnitLabel));
+        onPropertyChanged(nameof(amphetawinNote));
+        onPropertyChanged(nameof(autoAmphetawinAppDisplayName));
+        onPropertyChanged(nameof(autoAmphetawinNote));
+        onPropertyChanged(nameof(autoAmphetawinBehaviorNote));
+        onPropertyChanged(nameof(externalDisplayNote));
+        onPropertyChanged(nameof(displaySelectionNote));
+        onPropertyChanged(nameof(disconnectDelayText));
+        onPropertyChanged(nameof(disconnectDelayNote));
+        onPropertyChanged(nameof(emergencyFallbackText));
+        onPropertyChanged(nameof(emergencyFallbackNote));
+        onPropertyChanged(nameof(batteryThresholdNote));
+        onPropertyChanged(nameof(safetyBatteryThresholdNote));
+        onPropertyChanged(nameof(updateStatusMessage));
+        if (detectedDisplays.Count > 0)
+        {
+            refreshDisplayList();
+        }
+    }
 
     public bool enableClamshell
     {
@@ -93,9 +143,12 @@ public class settingsViewModel : baseViewModel
             {
                 changeSettings(s => s.disconnectDelaySeconds = value);
                 onPropertyChanged();
+                onPropertyChanged(nameof(disconnectDelayText));
             }
         }
     }
+
+    public string disconnectDelayText => uiText.vietnamese ? $"{disconnectDelaySeconds} giây" : $"{disconnectDelaySeconds} seconds";
 
     public bool requireExternalDisplay
     {
@@ -112,8 +165,10 @@ public class settingsViewModel : baseViewModel
     }
 
     public string externalDisplayNote => settings.requireExternalDisplay
-        ? "Clamshell mode engages only while an external display is connected."
-        : "Laptop keeps running with the lid closed even without an external display. Keep it in a ventilated place; battery and AC rules still apply.";
+        ? uiText.pick("Clamshell mode engages only while an external display is connected.",
+            "Chế độ gập máy chỉ hoạt động khi có màn hình ngoài kết nối.")
+        : uiText.pick("Laptop keeps running with the lid closed even without an external display. Keep it in a ventilated place; battery and AC rules still apply.",
+            "Máy vẫn hoạt động khi gập nắp ngay cả khi không có màn hình ngoài. Hãy đặt máy ở nơi thoáng khí. Các điều kiện về pin và nguồn điện vẫn áp dụng.");
 
     public bool ignoreVirtualDisplays
     {
@@ -173,7 +228,7 @@ public class settingsViewModel : baseViewModel
             var subtitle = display.formattedTechnology;
             if (display.isVirtual)
             {
-                subtitle += " (virtual)";
+                subtitle += uiText.pick(" (virtual)", " (ảo)");
             }
 
             detectedDisplays.Add(new selectableDisplay(
@@ -203,8 +258,8 @@ public class settingsViewModel : baseViewModel
     }
 
     public string displaySelectionNote => settings.onlySelectedDisplaysTrigger
-        ? "Only displays turned on below trigger Clamshell Mode."
-        : "Every external display triggers Clamshell Mode.";
+        ? uiText.pick("Only displays turned on below trigger Clamshell Mode.", "Chỉ những màn hình được bật bên dưới mới kích hoạt chế độ gập máy.")
+        : uiText.pick("Every external display triggers Clamshell Mode.", "Mọi màn hình ngoài đều kích hoạt chế độ gập máy.");
 
     public bool sleepOnDisconnectWithLidClosed
     {
@@ -224,8 +279,10 @@ public class settingsViewModel : baseViewModel
     public bool isDisconnectDelayEnabled => settings.sleepOnDisconnectWithLidClosed;
 
     public string disconnectDelayNote => settings.sleepOnDisconnectWithLidClosed
-        ? "Grace delay before putting laptop to sleep when the external display or charger disconnects with lid closed."
-        : "The laptop sleeps immediately on disconnect unless Amphetawin is active.";
+        ? uiText.pick("Grace delay before putting laptop to sleep when the external display or charger disconnects with lid closed.",
+            "Thời gian chờ trước khi máy chuyển sang chế độ ngủ nếu ngắt kết nối màn hình ngoài hoặc bộ sạc khi nắp máy đang đóng.")
+        : uiText.pick("The laptop sleeps immediately on disconnect unless Amphetawin is active.",
+            "Máy chuyển sang chế độ ngủ ngay khi ngắt kết nối, trừ khi Amphetawin đang hoạt động.");
 
     public bool amphetawinEnabled
     {
@@ -303,24 +360,8 @@ public class settingsViewModel : baseViewModel
                     : minutes;
             });
             onPropertyChanged();
-            onPropertyChanged(nameof(amphetawinDurationUnit));
             onPropertyChanged(nameof(amphetawinDurationValue));
             onPropertyChanged(nameof(amphetawinNote));
-        }
-    }
-
-    public string amphetawinDurationUnit
-    {
-        get => settings.amphetawinDurationInHours ? "Hours" : "Minutes";
-        set
-        {
-            if (value != "Minutes" && value != "Hours")
-            {
-                return;
-            }
-
-            amphetawinDurationInHours = value == "Hours";
-            onPropertyChanged();
         }
     }
 
@@ -344,13 +385,35 @@ public class settingsViewModel : baseViewModel
         }
     }
 
-    public string amphetawinNote => amphetawinEnabled
-        ? (settings.amphetawinUntilUtc == DateTime.MaxValue
-            ? (settings.autoAmphetawinOwned
-                ? $"Active indefinitely while {autoAmphetawinAppDisplayName} is running. The system will not sleep automatically; safety sleep on disconnect is postponed but never beyond the emergency fallback."
-                : "Active indefinitely. The system will not sleep automatically; safety sleep on disconnect is postponed but never beyond the emergency fallback.")
-            : $"Active until {settings.amphetawinUntilUtc!.Value.ToLocalTime():HH:mm}. The system will not sleep automatically; safety sleep is postponed but never beyond the emergency fallback.")
-        : "Disables automatic sleep for the chosen duration so the system stays awake. Safety sleep on disconnect is postponed, but never beyond the emergency fallback.";
+    public string amphetawinNote
+    {
+        get
+        {
+            if (!amphetawinEnabled)
+            {
+                return uiText.pick("Disables automatic sleep for the chosen duration so the system stays awake. Safety sleep on disconnect is postponed, but never beyond the emergency fallback.",
+                    "Ngăn máy tự động ngủ trong khoảng thời gian đã chọn. Khi ngắt kết nối, máy sẽ hoãn ngủ để đảm bảo an toàn nhưng không quá thời hạn khẩn cấp.");
+            }
+
+            if (settings.amphetawinUntilUtc != DateTime.MaxValue)
+            {
+                var until = settings.amphetawinUntilUtc!.Value.ToLocalTime();
+                return uiText.vietnamese
+                    ? $"Hoạt động đến {until:HH:mm}. Máy sẽ không tự động ngủ. Chế độ ngủ an toàn chỉ được hoãn đến thời hạn khẩn cấp."
+                    : $"Active until {until:HH:mm}. The system will not sleep automatically; safety sleep is postponed but never beyond the emergency fallback.";
+            }
+
+            if (settings.autoAmphetawinOwned)
+            {
+                return uiText.vietnamese
+                    ? $"Hoạt động không giới hạn khi {autoAmphetawinAppDisplayName} đang chạy. Máy sẽ không tự động ngủ. Khi ngắt kết nối, chế độ ngủ an toàn chỉ được hoãn đến thời hạn khẩn cấp."
+                    : $"Active indefinitely while {autoAmphetawinAppDisplayName} is running. The system will not sleep automatically; safety sleep on disconnect is postponed but never beyond the emergency fallback.";
+            }
+
+            return uiText.pick("Active indefinitely. The system will not sleep automatically; safety sleep on disconnect is postponed but never beyond the emergency fallback.",
+                "Hoạt động không giới hạn. Máy sẽ không tự động ngủ. Khi ngắt kết nối, chế độ ngủ an toàn chỉ được hoãn đến thời hạn khẩn cấp.");
+        }
+    }
 
     public void refreshAmphetawinState()
     {
@@ -376,7 +439,7 @@ public class settingsViewModel : baseViewModel
 
     public string autoAmphetawinAppDisplayName => autoAmphetawinHasApp
         ? Path.GetFileName(settings.autoAmphetawinExecutablePath!)
-        : "No app selected";
+        : uiText.pick("No app selected", "Chưa chọn ứng dụng");
 
     public string autoAmphetawinAppPath => settings.autoAmphetawinExecutablePath ?? string.Empty;
 
@@ -431,25 +494,9 @@ public class settingsViewModel : baseViewModel
                     : minutes;
             });
             onPropertyChanged();
-            onPropertyChanged(nameof(autoAmphetawinDurationUnit));
             onPropertyChanged(nameof(autoAmphetawinDurationValue));
             onPropertyChanged(nameof(autoAmphetawinDurationUnitLabel));
             onPropertyChanged(nameof(autoAmphetawinNote));
-        }
-    }
-
-    public string autoAmphetawinDurationUnit
-    {
-        get => settings.autoAmphetawinDurationInHours ? "Hours" : "Minutes";
-        set
-        {
-            if (value != "Minutes" && value != "Hours")
-            {
-                return;
-            }
-
-            autoAmphetawinDurationInHours = value == "Hours";
-            onPropertyChanged();
         }
     }
 
@@ -473,7 +520,8 @@ public class settingsViewModel : baseViewModel
         }
     }
 
-    public string autoAmphetawinDurationUnitLabel => settings.autoAmphetawinDurationInHours ? "hours" : "minutes";
+    public string autoAmphetawinDurationUnitLabel => settings.autoAmphetawinDurationInHours
+        ? uiText.pick("hours", "giờ") : uiText.pick("minutes", "phút");
 
     public string autoAmphetawinNote
     {
@@ -481,23 +529,33 @@ public class settingsViewModel : baseViewModel
         {
             if (!settings.autoAmphetawinEnabled)
             {
-                return "Start Amphetawin automatically when a chosen app is running, and stop it when the app closes.";
+                return uiText.pick("Start Amphetawin automatically when a chosen app is running, and stop it when the app closes.",
+                    "Tự động bật Amphetawin khi ứng dụng đã chọn đang chạy và tắt khi ứng dụng đóng.");
             }
 
             if (!autoAmphetawinHasApp)
             {
-                return "Choose an app below. Amphetawin starts when it launches.";
+                return uiText.pick("Choose an app below. Amphetawin starts when it launches.", "Chọn ứng dụng bên dưới. Amphetawin sẽ bật khi bạn mở ứng dụng đó.");
             }
 
-            return settings.autoAmphetawinInfinite
-                ? $"Active while {autoAmphetawinAppDisplayName} is running."
+            if (settings.autoAmphetawinInfinite)
+            {
+                return uiText.vietnamese
+                    ? $"Hoạt động khi {autoAmphetawinAppDisplayName} đang chạy."
+                    : $"Active while {autoAmphetawinAppDisplayName} is running.";
+            }
+
+            return uiText.vietnamese
+                ? $"Hoạt động trong {autoAmphetawinDurationValue} {autoAmphetawinDurationUnitLabel} mỗi lần mở {autoAmphetawinAppDisplayName}."
                 : $"Active for {autoAmphetawinDurationValue} {autoAmphetawinDurationUnitLabel} each time {autoAmphetawinAppDisplayName} launches.";
         }
     }
 
     public string autoAmphetawinBehaviorNote => settings.autoAmphetawinInfinite
-        ? "Stays active for the whole app session. Disconnect safety sleep still respects the emergency fallback."
-        : "Stops after the chosen duration. It does not restart until the app is reopened.";
+        ? uiText.pick("Stays active for the whole app session. Disconnect safety sleep still respects the emergency fallback.",
+            "Hoạt động suốt thời gian ứng dụng chạy. Khi ngắt kết nối, máy vẫn sẽ ngủ khi hết thời hạn khẩn cấp.")
+        : uiText.pick("Stops after the chosen duration. It does not restart until the app is reopened.",
+            "Tắt khi hết thời gian đã chọn. Chỉ bật lại khi bạn mở lại ứng dụng.");
 
     public void setAutoAmphetawinApp(string? path)
     {
@@ -533,6 +591,20 @@ public class settingsViewModel : baseViewModel
     {
         var previous = settings;
         settings = fresh;
+        if (previous.useVietnamese != fresh.useVietnamese)
+        {
+            notifyLanguageChanged();
+        }
+        if (previous.disconnectDelaySeconds != fresh.disconnectDelaySeconds)
+        {
+            onPropertyChanged(nameof(disconnectDelaySeconds));
+            onPropertyChanged(nameof(disconnectDelayText));
+        }
+        if (previous.emergencyFallbackSeconds != fresh.emergencyFallbackSeconds)
+        {
+            onPropertyChanged(nameof(emergencyFallbackMinutes));
+            onPropertyChanged(nameof(emergencyFallbackText));
+        }
         if (previous.activeProfile != fresh.activeProfile)
         {
             notifyProfileChanged();
@@ -566,11 +638,15 @@ public class settingsViewModel : baseViewModel
             {
                 changeSettings(s => s.emergencyFallbackSeconds = seconds);
                 onPropertyChanged();
+                onPropertyChanged(nameof(emergencyFallbackText));
             }
         }
     }
 
-    public string emergencyFallbackNote => "Hard cutoff: even while Amphetawin is active, the laptop is put to sleep after this long when the lid is closed without clamshell permission.";
+    public string emergencyFallbackText => uiText.vietnamese ? $"{emergencyFallbackMinutes} phút" : $"{emergencyFallbackMinutes} minutes";
+
+    public string emergencyFallbackNote => uiText.pick("Hard cutoff: even while Amphetawin is active, the laptop is put to sleep after this long when the lid is closed without clamshell permission.",
+        "Nếu nắp máy đóng mà chế độ gập máy không được phép hoạt động, máy sẽ buộc phải ngủ sau thời gian này, kể cả khi Amphetawin đang bật.");
 
     public byte minimumBatteryThreshold
     {
@@ -612,15 +688,19 @@ public class settingsViewModel : baseViewModel
 
     public string batteryThresholdNote => settings.activeProfile switch
     {
-        operationalProfileType.acOnly => "Not applicable: AC Power Only profile strictly requires AC wall power and never operates on battery.",
-        operationalProfileType.alwaysClamshell => "Not applicable: Always Clamshell profile keeps clamshell active regardless of battery level.",
-        operationalProfileType.custom when settings.customRequireAcPower =>
+        operationalProfileType.acOnly => uiText.pick("Not applicable: AC Power Only profile strictly requires AC wall power and never operates on battery.",
+            "Không áp dụng: Cấu hình Chỉ dùng nguồn điện yêu cầu máy cắm điện và không hoạt động khi dùng pin."),
+        operationalProfileType.alwaysClamshell => uiText.pick("Not applicable: Always Clamshell profile keeps clamshell active regardless of battery level.",
+            "Không áp dụng: Cấu hình Luôn cho phép gập máy duy trì chế độ gập máy bất kể mức pin."),
+        operationalProfileType.custom when settings.customRequireAcPower => uiText.pick(
             "Not applicable: Custom profile requires AC power. The threshold applies only when AC power is optional.",
-        _ => "Clamshell mode will disengage when battery drops below this threshold while undocked from AC power."
+            "Không áp dụng: Cấu hình Tùy chỉnh yêu cầu máy cắm điện. Ngưỡng pin chỉ áp dụng khi không bắt buộc cắm điện."),
+        _ => uiText.pick("Clamshell mode will disengage when battery drops below this threshold while undocked from AC power.",
+            "Khi máy không cắm điện, chế độ gập máy sẽ tắt nếu mức pin giảm xuống dưới ngưỡng này.")
     };
 
     public string safetyBatteryThresholdNote => settings.activeProfile == operationalProfileType.custom
-        ? "Set in the Profiles tab for the Custom profile."
+        ? uiText.pick("Set in the Profiles tab for the Custom profile.", "Đặt ngưỡng pin cho cấu hình Tùy chỉnh trong thẻ Cấu hình.")
         : batteryThresholdNote;
 
     public bool isProfileSmartDocked
@@ -676,7 +756,38 @@ public class settingsViewModel : baseViewModel
 
     public bool isCheckingForUpdates { get; private set; }
     public bool canCheckForUpdates => !isCheckingForUpdates;
-    public string updateStatusMessage { get; private set; } = "Check for updates from GitHub Releases.";
+    private appUpdateResult? lastUpdateResult;
+    private string? updateError;
+
+    public string updateStatusMessage
+    {
+        get
+        {
+            if (isCheckingForUpdates)
+            {
+                return uiText.pick("Checking for updates...", "Đang kiểm tra bản cập nhật...");
+            }
+            if (updateError != null)
+            {
+                return uiText.vietnamese ? $"Lỗi khi kiểm tra bản cập nhật: {updateError}" : $"Error checking updates: {updateError}";
+            }
+            if (lastUpdateResult == null)
+            {
+                return uiText.pick("Check for updates from GitHub Releases.", "Kiểm tra bản cập nhật trên GitHub Releases.");
+            }
+            if (isUpdateAvailable)
+            {
+                return uiText.vietnamese ? $"Đã có phiên bản mới {latestVersionString}!" : $"New version {latestVersionString} is available!";
+            }
+            var error = lastUpdateResult.errorMessage;
+            if (!string.IsNullOrEmpty(error))
+            {
+                return uiText.vietnamese ? $"Kiểm tra thất bại: {error}" : $"Check failed: {error}";
+            }
+            return uiText.pick("You are using the latest version of LidDock.", "Bạn đang dùng phiên bản LidDock mới nhất.");
+        }
+    }
+
     public bool isUpdateAvailable { get; private set; }
     public string latestVersionUrl { get; private set; } = "https://github.com/MeowIce/LidDock/releases/latest";
     public string latestVersionString { get; private set; } = string.Empty;
@@ -689,7 +800,7 @@ public class settingsViewModel : baseViewModel
         }
 
         isCheckingForUpdates = true;
-        updateStatusMessage = "Checking for updates...";
+        updateError = null;
         isUpdateAvailable = false;
         onPropertyChanged(nameof(isCheckingForUpdates));
         onPropertyChanged(nameof(canCheckForUpdates));
@@ -701,6 +812,7 @@ public class settingsViewModel : baseViewModel
             var cleanVer = appVersion.Split('-')[0];
             var currentVer = Version.TryParse(cleanVer, out var parsed) ? parsed : new Version(1, 0, 1);
             var result = await updateCheckerInstance.checkForUpdatesAsync(currentVer);
+            lastUpdateResult = result;
             var now = DateTime.UtcNow;
             changeSettings(s => s.lastUpdateCheckUtc = now);
 
@@ -709,20 +821,11 @@ public class settingsViewModel : baseViewModel
                 isUpdateAvailable = true;
                 latestVersionString = $"v{result.latestVersion}";
                 latestVersionUrl = string.IsNullOrEmpty(result.releaseUrl) ? githubUrl + "/releases/latest" : result.releaseUrl;
-                updateStatusMessage = $"New version {latestVersionString} is available!";
-            }
-            else if (!string.IsNullOrEmpty(result.errorMessage))
-            {
-                updateStatusMessage = $"Check failed: {result.errorMessage}";
-            }
-            else
-            {
-                updateStatusMessage = "You are using the latest version of LidDock.";
             }
         }
         catch (Exception ex)
         {
-            updateStatusMessage = $"Error checking updates: {ex.Message}";
+            updateError = ex.Message;
         }
         finally
         {
@@ -760,7 +863,7 @@ public class settingsViewModel : baseViewModel
     {
         saveTimer.Stop();
         pendingChanges = null;
-        settings = settingsManager.loadSettings();
+        applySettings(settingsManager.loadSettings());
     }
 
     private static string getAppVersion()

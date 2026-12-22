@@ -132,8 +132,9 @@ public class clamshellStateMachine : iClamshellStateMachine
                 profileEvaluator.requiresAcPower(settings))
             {
                 onNotificationRequested?.Invoke(
-                    "LidDock - AC Power Restored",
-                    "AC power reconnected. Clamshell mode resumed.");
+                    uiText.pick("LidDock - AC Power Restored", "LidDock - Đã kết nối lại nguồn điện"),
+                    uiText.pick("AC power reconnected. Clamshell mode resumed.",
+                        "Máy đã kết nối lại với nguồn điện. Chế độ gập máy đã hoạt động trở lại."));
             }
 
             cancelGracePeriod();
@@ -177,11 +178,15 @@ public class clamshellStateMachine : iClamshellStateMachine
                     {
                         var delay = Math.Max(1, settings.disconnectDelaySeconds);
                         var delayText = settings.sleepOnDisconnectWithLidClosed
-                            ? $"Laptop will sleep in {delay}s to prevent overheating."
-                            : "Laptop is entering sleep mode.";
+                            ? uiText.vietnamese
+                                ? $"Máy sẽ chuyển sang chế độ ngủ sau {delay} giây để tránh quá nhiệt."
+                                : $"Laptop will sleep in {delay}s to prevent overheating."
+                            : uiText.pick("Laptop is entering sleep mode.", "Máy đang chuyển sang chế độ ngủ.");
                         onNotificationRequested?.Invoke(
-                            "LidDock - AC Power Disconnected",
-                            $"AC power is required in Clamshell mode but is not available. {delayText}");
+                            uiText.pick("LidDock - AC Power Disconnected", "LidDock - Đã ngắt nguồn điện"),
+                            uiText.vietnamese
+                                ? $"Chế độ gập máy yêu cầu nguồn điện nhưng không phát hiện kết nối nguồn. {delayText}"
+                                : $"AC power is required in Clamshell mode but is not available. {delayText}");
                     }
 
                     disconnectStartedMs = Environment.TickCount64;
@@ -273,9 +278,11 @@ public class clamshellStateMachine : iClamshellStateMachine
         {
             scheduleTimer(ref gracePeriodCts, 1000, retry: true);
         }
-        onNotificationRequested?.Invoke("LidDock - Sleep Failed", retry
-            ? "Windows could not put the laptop to sleep. Open the lid and check power settings."
-            : "Windows rejected sleep. LidDock will retry in one second.");
+        onNotificationRequested?.Invoke(uiText.pick("LidDock - Sleep Failed", "LidDock - Không thể chuyển sang chế độ ngủ"), retry
+            ? uiText.pick("Windows could not put the laptop to sleep. Open the lid and check power settings.",
+                "Windows không thể đưa máy vào chế độ ngủ. Hãy mở nắp máy và kiểm tra cài đặt nguồn điện.")
+            : uiText.pick("Windows rejected sleep. LidDock will retry in one second.",
+                "Windows đã từ chối yêu cầu chuyển sang chế độ ngủ. LidDock sẽ thử lại sau một giây."));
     }
 
     private static void cancelTimer(ref CancellationTokenSource? timer)

@@ -20,11 +20,13 @@ public enum displayTechnology : uint
 }
 
 public record physicalDisplayInfo(
-    string friendlyName,
+    string? monitorName,
     displayTechnology technology,
     bool isInternal,
     bool isVirtual,
     string devicePath)
 {
+    public string friendlyName => !string.IsNullOrWhiteSpace(monitorName) ? monitorName
+        : isInternal ? uiText.pick("Internal Display", "Màn hình tích hợp") : uiText.pick("External Monitor", "Màn hình ngoài");
     public string formattedTechnology => displayFormatters.formatDisplayTechnology(technology);
 }

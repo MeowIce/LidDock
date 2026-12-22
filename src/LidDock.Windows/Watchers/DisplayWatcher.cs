@@ -149,10 +149,6 @@ public class displayWatcher : iDisplayWatcher, IDisposable
         var isVirtual = technology == displayTechnology.indirectVirtual ||
                         devicePath.Contains("ROOT#RDP", StringComparison.OrdinalIgnoreCase) ||
                         devicePath.Contains("IddCx", StringComparison.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(friendlyName))
-        {
-            friendlyName = isInternal ? "Internal Display" : "External Monitor";
-        }
         return new physicalDisplayInfo(friendlyName, technology, isInternal, isVirtual, devicePath);
     }
 

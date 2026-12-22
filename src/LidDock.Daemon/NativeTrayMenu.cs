@@ -90,14 +90,14 @@ public static class nativeTrayMenu
             var lidStr = displayFormatters.formatLidState(lid);
             var powerStr = displayFormatters.formatPowerSource(power);
 
-            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, $"Status: {stateStr}");
-            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, $"Display: {monitorName}");
-            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, $"Lid: {lidStr}");
-            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, $"Power: {powerStr}");
+            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, uiText.vietnamese ? $"Trạng thái: {stateStr}" : $"Status: {stateStr}");
+            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, uiText.vietnamese ? $"Màn hình ngoài: {monitorName}" : $"Display: {monitorName}");
+            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, uiText.vietnamese ? $"Nắp máy: {lidStr}" : $"Lid: {lidStr}");
+            appendMenu(hMenu, mfString | mfDisabled, IntPtr.Zero, uiText.vietnamese ? $"Nguồn điện: {powerStr}" : $"Power: {powerStr}");
             appendMenu(hMenu, mfSeparator, IntPtr.Zero, string.Empty);
 
             var enableFlags = mfString | (settings.enableClamshell ? mfChecked : 0);
-            appendMenu(hMenu, enableFlags, (IntPtr)cmdToggleClamshell, "Use LidDock");
+            appendMenu(hMenu, enableFlags, (IntPtr)cmdToggleClamshell, uiText.pick("Use LidDock", "Sử dụng LidDock"));
 
             var hProfileSub = createPopupMenu();
             var smartFlags = mfString | (settings.activeProfile == operationalProfileType.smartDocked ? mfChecked : 0);
@@ -105,29 +105,29 @@ public static class nativeTrayMenu
             var alwaysFlags = mfString | (settings.activeProfile == operationalProfileType.alwaysClamshell ? mfChecked : 0);
             var customFlags = mfString | (settings.activeProfile == operationalProfileType.custom ? mfChecked : 0);
 
-            appendMenu(hProfileSub, smartFlags, (IntPtr)cmdProfileSmartDocked, "Smart Docked (Recommended)");
-            appendMenu(hProfileSub, acFlags, (IntPtr)cmdProfileAcOnly, "AC Power Only");
-            appendMenu(hProfileSub, alwaysFlags, (IntPtr)cmdProfileAlwaysClamshell, "Always Clamshell");
-            appendMenu(hProfileSub, customFlags, (IntPtr)cmdProfileCustom, "Custom");
+            appendMenu(hProfileSub, smartFlags, (IntPtr)cmdProfileSmartDocked, uiText.pick("Smart Docked (Recommended)", "Tự động khi kết nối (khuyên dùng)"));
+            appendMenu(hProfileSub, acFlags, (IntPtr)cmdProfileAcOnly, uiText.pick("AC Power Only", "Chỉ dùng nguồn điện"));
+            appendMenu(hProfileSub, alwaysFlags, (IntPtr)cmdProfileAlwaysClamshell, uiText.pick("Always Clamshell", "Luôn cho phép gập máy"));
+            appendMenu(hProfileSub, customFlags, (IntPtr)cmdProfileCustom, uiText.pick("Custom", "Tùy chỉnh"));
 
-            appendMenu(hMenu, mfPopup, hProfileSub, "Profiles");
+            appendMenu(hMenu, mfPopup, hProfileSub, uiText.pick("Profiles", "Cấu hình"));
 
             var hAmphetawinSub = createPopupMenu();
             var hNewSessionSub = createPopupMenu();
-            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin15Minutes, "15 minutes");
-            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin30Minutes, "30 minutes");
-            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin1Hour, "1 hour");
-            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawinInfinite, "Infinite");
-            appendMenu(hAmphetawinSub, mfPopup, hNewSessionSub, "New Session");
+            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin15Minutes, uiText.pick("15 minutes", "15 phút"));
+            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin30Minutes, uiText.pick("30 minutes", "30 phút"));
+            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawin1Hour, uiText.pick("1 hour", "1 giờ"));
+            appendMenu(hNewSessionSub, mfString, (IntPtr)cmdAmphetawinInfinite, uiText.pick("Infinite", "Không giới hạn"));
+            appendMenu(hAmphetawinSub, mfPopup, hNewSessionSub, uiText.pick("New Session", "Phiên mới"));
             appendMenu(hMenu, mfPopup, hAmphetawinSub, "Amphetawin");
 
             appendMenu(hMenu, mfSeparator, IntPtr.Zero, string.Empty);
 
-            appendMenu(hMenu, mfString, (IntPtr)cmdOpenSettings, "Settings...");
-            appendMenu(hMenu, mfString, (IntPtr)cmdOpenDiagnostics, "Diagnostics...");
-            appendMenu(hMenu, mfString, (IntPtr)cmdAbout, $"About LidDock v{getVersionString()}");
+            appendMenu(hMenu, mfString, (IntPtr)cmdOpenSettings, uiText.pick("Settings...", "Cài đặt..."));
+            appendMenu(hMenu, mfString, (IntPtr)cmdOpenDiagnostics, uiText.pick("Diagnostics...", "Chẩn đoán..."));
+            appendMenu(hMenu, mfString, (IntPtr)cmdAbout, $"{uiText.pick("About LidDock", "Giới thiệu LidDock")} v{getVersionString()}");
             appendMenu(hMenu, mfSeparator, IntPtr.Zero, string.Empty);
-            appendMenu(hMenu, mfString, (IntPtr)cmdExit, "Exit LidDock");
+            appendMenu(hMenu, mfString, (IntPtr)cmdExit, uiText.pick("Exit LidDock", "Thoát LidDock"));
 
             getCursorPos(out var pt);
             setForegroundWindow(hWnd);
@@ -212,10 +212,13 @@ public static class nativeTrayMenu
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             nativeMethods.messageBox(IntPtr.Zero,
-                $"LidDock could not save your changes.\n{ex.Message}\nOpen Settings to retry or recover the file.",
-                "Settings not saved", 0x00000010);
+                uiText.vietnamese
+                    ? $"LidDock không thể lưu thay đổi.\n{ex.Message}\nMở Cài đặt để thử lại hoặc khôi phục tệp."
+                    : $"LidDock could not save your changes.\n{ex.Message}\nOpen Settings to retry or recover the file.",
+                uiText.pick("Settings not saved", "Chưa lưu cài đặt"), 0x00000010);
             return;
         }
+        uiText.vietnamese = saved.useVietnamese;
         stateMachine.updateSettings(saved);
     }
 
@@ -241,8 +244,8 @@ public static class nativeTrayMenu
     {
         nativeMethods.messageBox(
             IntPtr.Zero,
-            $"LidDock v{getVersionString()}\n\nSmart Clamshell Mode for Windows 11.\nhttps://github.com/MeowIce/LidDock",
-            "About LidDock",
+            $"LidDock v{getVersionString()}\n\n{uiText.pick("Smart Clamshell Mode for Windows 11.", "Chế độ gập máy thông minh cho Windows 11.")}\nhttps://github.com/MeowIce/LidDock",
+            uiText.pick("About LidDock", "Giới thiệu LidDock"),
             0x00000040);
     }
 
@@ -336,8 +339,12 @@ public static class nativeTrayMenu
     {
         try
         {
-            var windowTitle = argument == "--diagnostics" ? "LidDock Diagnostics" : "LidDock Settings";
-            var existingWindow = nativeMethods.findWindow(null, windowTitle);
+            var diagnostics = argument == "--diagnostics";
+            var existingWindow = nativeMethods.findWindow(null, diagnostics ? "LidDock Diagnostics" : "LidDock Settings");
+            if (existingWindow == IntPtr.Zero)
+            {
+                existingWindow = nativeMethods.findWindow(null, diagnostics ? "Chẩn đoán LidDock" : "Cài đặt LidDock");
+            }
             if (existingWindow != IntPtr.Zero)
             {
                 nativeMethods.showWindow(existingWindow, 9);

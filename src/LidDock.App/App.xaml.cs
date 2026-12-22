@@ -65,7 +65,11 @@ public partial class App : Application
 
             ensureDaemonRunning();
 
-            settingsVm = new settingsViewModel(settingsManager.loadSettings());
+            var settings = settingsManager.loadSettings();
+            uiText.vietnamese = settings.useVietnamese;
+            applyLanguage();
+            uiText.languageChanged += applyLanguage;
+            settingsVm = new settingsViewModel(settings);
             startActivationListener();
 
             if (e.Args.Contains("--diagnostics"))
@@ -81,6 +85,12 @@ public partial class App : Application
         {
             Environment.Exit(1);
         }
+    }
+
+    private void applyLanguage()
+    {
+        SettingsWindow.applyLanguage(Resources);
+        DiagnosticsWindow.applyLanguage(Resources);
     }
 
     private void startActivationListener()

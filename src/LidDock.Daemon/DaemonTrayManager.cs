@@ -106,7 +106,7 @@ public class daemonTrayManager : IDisposable
     private IntPtr currentIconHandle;
     private bool isIconAdded;
     private clamshellState lastState = clamshellState.normalMode;
-    private string lastMonitor = "None";
+    private string lastMonitor = uiText.pick("None", "Không có");
     private lidState lastLid = lidState.open;
     private systemPowerInfo lastPower = new systemPowerInfo(powerSourceType.unknown, 100, false);
     private readonly Dictionary<clamshellState, IntPtr> iconCache = new Dictionary<clamshellState, IntPtr>();
@@ -124,7 +124,7 @@ public class daemonTrayManager : IDisposable
             uFlags = nifMessage | nifIcon | nifTip,
             uCallbackMessage = wmTrayCallback,
             hIcon = currentIconHandle,
-            szTip = "LidDock: Standard (Undocked)"
+            szTip = $"LidDock: {displayFormatters.formatClamshellState(clamshellState.normalMode)}"
         };
 
         isIconAdded = shellNotifyIcon(nimAdd, ref data);
@@ -157,7 +157,9 @@ public class daemonTrayManager : IDisposable
         }
         var lidStr = displayFormatters.formatLidState(lid);
         var powerStr = displayFormatters.formatPowerSource(power);
-        var tip = $"LidDock: {stateStr}\nLid: {lidStr} | Display: {externalMonitorName}\nPower: {powerStr}";
+        var tip = uiText.vietnamese
+            ? $"LidDock: {stateStr}\nNắp máy: {lidStr} | Nguồn điện: {powerStr}\nMàn hình ngoài: {externalMonitorName}"
+            : $"LidDock: {stateStr}\nLid: {lidStr} | Display: {externalMonitorName}\nPower: {powerStr}";
         if (tip.Length > 127)
         {
             tip = tip.Substring(0, 127);

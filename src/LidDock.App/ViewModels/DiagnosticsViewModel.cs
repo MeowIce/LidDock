@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using LidDock.Core.Contracts;
 using LidDock.Core.Models;
 using LidDock.Diagnostics;
@@ -19,9 +20,8 @@ public class diagnosticsViewModel : baseViewModel
     private clamshellState clamshellStateVal;
     private lidState lidStateVal;
     private systemPowerInfo currentPowerInfo = new systemPowerInfo(powerSourceType.unknown, 100, false);
-    private string displaysSummaryVal = "0 Displays Detected";
-    private string powerPlanSummaryVal = "Unknown";
-    private string gracePeriodCountdownVal = "Not running";
+    private uint? currentAcAction;
+    private int graceSeconds;
     private string lastDisplayEventVal = "-";
     private string lastLidEventVal = "-";
 
@@ -60,23 +60,20 @@ public class diagnosticsViewModel : baseViewModel
 
     public byte batteryPercent => currentPowerInfo.batteryPercent;
 
-    public string displaysSummary
-    {
-        get => displaysSummaryVal;
-        set => setField(ref displaysSummaryVal, value);
-    }
+    public string displaysSummary => uiText.vietnamese
+        ? $"{displaysList.Count} màn hình"
+        : $"{displaysList.Count} Display Output(s)";
 
-    public string powerPlanSummary
+    public string powerPlanSummary => currentAcAction switch
     {
-        get => powerPlanSummaryVal;
-        set => setField(ref powerPlanSummaryVal, value);
-    }
+        null => uiText.pick("Unknown", "Không rõ"),
+        0 => uiText.pick("Do Nothing (Clamshell Active)", "Không làm gì (chế độ gập máy đang bật)"),
+        _ => uiText.pick("Sleep (Windows Default)", "Ngủ (mặc định của Windows)")
+    };
 
-    public string gracePeriodCountdown
-    {
-        get => gracePeriodCountdownVal;
-        set => setField(ref gracePeriodCountdownVal, value);
-    }
+    public string gracePeriodCountdown => graceSeconds > 0
+        ? (uiText.vietnamese ? $"Còn {graceSeconds} giây" : $"{graceSeconds}s remaining")
+        : uiText.pick("Not running", "Không hoạt động");
 
     public string lastDisplayEvent
     {
@@ -108,8 +105,16 @@ public class diagnosticsViewModel : baseViewModel
         displayWatcher.onDisplaysChanged += handleDisplaysChanged;
         lidWatcher.onLidStateChanged += handleLidChanged;
         powerWatcher.onPowerStatusChanged += handlePowerChanged;
+        uiText.languageChanged += handleLanguageChanged;
 
         refreshAll();
+    }
+
+    private void handleLanguageChanged()
+    {
+        onPropertyChanged(string.Empty);
+        CollectionViewSource.GetDefaultView(displaysList).Refresh();
+        CollectionViewSource.GetDefaultView(logEntries).Refresh();
     }
 
     public void refreshAll()
@@ -126,10 +131,9 @@ public class diagnosticsViewModel : baseViewModel
         {
             displaysList.Add(d);
         }
-        displaysSummary = $"{displays.Count} Display Output(s)";
+        onPropertyChanged(nameof(displaysSummary));
 
-        var acAction = powerSchemeManager.getCurrentAcLidAction();
-        powerPlanSummary = formatLidActionSummary(acAction);
+        updatePowerPlanSummary();
         updateGracePeriodCountdown();
 
         logEntries.Clear();
@@ -171,19 +175,22 @@ public class diagnosticsViewModel : baseViewModel
 
     private void handleStateChanged(clamshellState state)
     {
-        diagnosticsLogger.instance.logInfo($"UI Event: State changed to {displayFormatters.formatClamshellState(state)}");
+        diagnosticsLogger.instance.logInfo(uiText.vietnamese
+            ? $"Sự kiện giao diện: Trạng thái chuyển thành {displayFormatters.formatClamshellState(state)}"
+            : $"UI Event: State changed to {displayFormatters.formatClamshellState(state)}");
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
             clamshellState = state;
-            var acAction = powerSchemeManager.getCurrentAcLidAction();
-            powerPlanSummary = formatLidActionSummary(acAction);
+            updatePowerPlanSummary();
             updateGracePeriodCountdown();
         });
     }
 
     private void handleDisplaysChanged(System.Collections.Generic.IReadOnlyList<physicalDisplayInfo> displays)
     {
-        diagnosticsLogger.instance.logInfo($"UI Event: Display topology changed ({displays.Count} output(s))");
+        diagnosticsLogger.instance.logInfo(uiText.vietnamese
+            ? $"Sự kiện giao diện: Bố trí màn hình đã thay đổi ({displays.Count} màn hình)"
+            : $"UI Event: Display topology changed ({displays.Count} output(s))");
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
             displaysList.Clear();
@@ -191,14 +198,16 @@ public class diagnosticsViewModel : baseViewModel
             {
                 displaysList.Add(d);
             }
-            displaysSummary = $"{displays.Count} Display Output(s)";
+            onPropertyChanged(nameof(displaysSummary));
             lastDisplayEvent = DateTime.Now.ToString("HH:mm:ss");
         });
     }
 
     private void handleLidChanged(lidState state)
     {
-        diagnosticsLogger.instance.logInfo($"UI Event: Lid {displayFormatters.formatLidState(state)}");
+        diagnosticsLogger.instance.logInfo(uiText.vietnamese
+            ? $"Sự kiện giao diện: Nắp máy: {displayFormatters.formatLidState(state)}"
+            : $"UI Event: Lid {displayFormatters.formatLidState(state)}");
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
             lidState = state;
@@ -208,7 +217,9 @@ public class diagnosticsViewModel : baseViewModel
 
     private void handlePowerChanged(systemPowerInfo power)
     {
-        diagnosticsLogger.instance.logInfo($"UI Event: Power {displayFormatters.formatPowerSource(power)}");
+        diagnosticsLogger.instance.logInfo(uiText.vietnamese
+            ? $"Sự kiện giao diện: Nguồn điện: {displayFormatters.formatPowerSource(power)}"
+            : $"UI Event: Power {displayFormatters.formatPowerSource(power)}");
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
             currentPowerInfo = power;
@@ -248,8 +259,7 @@ public class diagnosticsViewModel : baseViewModel
                 return;
             }
             stateMachine.updateSettings(currentSettings);
-            var acAction = powerSchemeManager.getCurrentAcLidAction();
-            powerPlanSummary = formatLidActionSummary(acAction);
+            updatePowerPlanSummary();
             clamshellState = stateMachine.getCurrentState();
         });
     }
@@ -269,12 +279,7 @@ public class diagnosticsViewModel : baseViewModel
                 stateMachine.updatePowerInfo(power);
             }
 
-            var acAction = powerSchemeManager.getCurrentAcLidAction();
-            var expectedPlanSummary = formatLidActionSummary(acAction);
-            if (powerPlanSummary != expectedPlanSummary)
-            {
-                powerPlanSummary = expectedPlanSummary;
-            }
+            updatePowerPlanSummary();
 
             var state = stateMachine.getCurrentState();
             if (clamshellState != state)
@@ -286,24 +291,19 @@ public class diagnosticsViewModel : baseViewModel
         });
     }
 
-    private static string formatLidActionSummary(uint? acAction)
+    private void updatePowerPlanSummary()
     {
-        if (!acAction.HasValue)
-        {
-            return "Unknown";
-        }
-
-        return acAction.Value == 0 ? "Do Nothing (Clamshell Active)" : "Sleep (Windows Default)";
+        setField(ref currentAcAction, powerSchemeManager.getCurrentAcLidAction(), nameof(powerPlanSummary));
     }
 
     private void updateGracePeriodCountdown()
     {
-        var seconds = stateMachine.getGraceRemainingSeconds();
-        gracePeriodCountdown = seconds > 0 ? $"{seconds}s remaining" : "Not running";
+        setField(ref graceSeconds, stateMachine.getGraceRemainingSeconds(), nameof(gracePeriodCountdown));
     }
 
     public void unsubscribe()
     {
+        uiText.languageChanged -= handleLanguageChanged;
         diagnosticsLogger.instance.onNewLogEntry -= handleNewLogEntry;
         stateMachine.onStateChanged -= handleStateChanged;
         displayWatcher.onDisplaysChanged -= handleDisplaysChanged;

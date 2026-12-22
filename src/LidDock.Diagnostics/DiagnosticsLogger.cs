@@ -1,12 +1,21 @@
 using System;
 using System.Collections.Generic;
+using LidDock.Core.Models;
 
 namespace LidDock.Diagnostics;
 
 public record logEntry(
     DateTime timestamp,
     string level,
-    string message);
+    string message)
+{
+    public string formattedLevel => level switch
+    {
+        "INFO" => uiText.pick("INFO", "Thông tin"),
+        "WARN" => uiText.pick("WARN", "Cảnh báo"),
+        _ => level
+    };
+}
 
 public class diagnosticsLogger
 {

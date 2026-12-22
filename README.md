@@ -65,6 +65,8 @@ If Windows rejects sleep, LidDock warns you and retries once after one second. I
 - During setup, keep **Launch LidDock automatically on Windows startup** checked (recommended) so LidDock runs silently in the background on boot.
 - The Settings window opens automatically on first launch. Choose your preferred Profile under the Profiles tab (`Smart Docked` is recommended).
 
+To switch languages, open **Settings > General > Language** and select **English** or **Tiếng Việt**. The change applies immediately and is saved for the next launch.
+
 ### 2. Daily Workflow
 - **Docking**: Plug in your external monitor or USB-C/Thunderbolt dock, then close your laptop lid. Your display continues running smoothly on the external monitor without sleeping.
 - **Undocking**: Unplug your cable. LidDock instantly restores standard Windows sleep behavior when closing the lid.

@@ -60,6 +60,7 @@ internal static class Program
         {
             appSettings = new appSettings { enableClamshell = false, autoCheckForUpdates = false };
         }
+        uiText.vietnamese = appSettings.useVietnamese;
 
         try
         {
@@ -91,7 +92,9 @@ internal static class Program
         trayManager.initialize(nativeWindow.handle);
         if (!settingsLoaded)
         {
-            trayManager.showToastNotification("LidDock", "Cannot read settings. Clamshell mode is disabled until settings are restored.");
+            trayManager.showToastNotification("LidDock", uiText.pick(
+                "Cannot read settings. Clamshell mode is disabled until settings are restored.",
+                "Không thể đọc cài đặt. Chế độ gập máy bị tắt cho đến khi bạn khôi phục cài đặt."));
         }
         keepAwake.onExpired += () => nativeMethods.postMessage(nativeWindow.handle, wmRefreshTray, IntPtr.Zero, IntPtr.Zero);
 
@@ -201,6 +204,7 @@ internal static class Program
         nativeWindow.onTaskbarCreatedMessage += () =>
         {
             trayManager.recreateIcon();
+            updateTrayDisplay();
         };
 
         displayWatcher.onDisplaysChanged += displays =>
@@ -255,12 +259,14 @@ internal static class Program
                 if (appSettings.autoAmphetawinOwned)
                 {
                     var appName = string.IsNullOrEmpty(appSettings.autoAmphetawinExecutablePath)
-                        ? "the selected app"
+                        ? uiText.pick("the selected app", "ứng dụng đã chọn")
                         : Path.GetFileName(appSettings.autoAmphetawinExecutablePath);
                     diagnosticsLogger.instance.logInfo($"Daemon Event: Amphetawin active indefinitely for {appName}");
                     trayManager?.showToastNotification(
                         "Amphetawin",
-                        $"Automatic sleep stays disabled indefinitely while {appName} is running.",
+                        uiText.vietnamese
+                            ? $"Máy sẽ không tự động ngủ trong suốt thời gian {appName} đang chạy."
+                            : $"Automatic sleep stays disabled indefinitely while {appName} is running.",
                         false);
                 }
                 else
@@ -268,7 +274,8 @@ internal static class Program
                     diagnosticsLogger.instance.logInfo("Daemon Event: Amphetawin active indefinitely");
                     trayManager?.showToastNotification(
                         "Amphetawin",
-                        "Automatic sleep is disabled indefinitely. Turn off Amphetawin to allow sleep.",
+                        uiText.pick("Automatic sleep is disabled indefinitely. Turn off Amphetawin to allow sleep.",
+                            "Máy sẽ không tự động ngủ cho đến khi bạn tắt Amphetawin."),
                         false);
                 }
             }
@@ -278,7 +285,9 @@ internal static class Program
                 diagnosticsLogger.instance.logInfo($"Daemon Event: Amphetawin active until {untilText}");
                 trayManager?.showToastNotification(
                     "Amphetawin",
-                    $"Automatic sleep is disabled. The system will stay awake until {untilText}.",
+                    uiText.vietnamese
+                        ? $"Máy sẽ không tự động ngủ cho đến {untilText}."
+                        : $"Automatic sleep is disabled. The system will stay awake until {untilText}.",
                     false);
             }
         }
@@ -307,7 +316,9 @@ internal static class Program
 
         var state = stateMachine.getCurrentState();
         var extDisplay = currentDisplays.FirstOrDefault(d => !d.isInternal && !d.isVirtual);
-        var monitorName = extDisplay != null ? $"{extDisplay.friendlyName} ({extDisplay.formattedTechnology})" : "None Detected";
+        var monitorName = extDisplay != null
+            ? $"{extDisplay.friendlyName} ({extDisplay.formattedTechnology})"
+            : uiText.pick("None Detected", "Không phát hiện");
         var lid = lidWatcher.queryLidState();
         var power = powerWatcher.queryPowerStatus();
 
@@ -366,6 +377,7 @@ internal static class Program
             }
             diagnosticsLogger.instance.logInfo("Daemon Event: Settings applied");
             appSettings = newSettings;
+            uiText.vietnamese = appSettings.useVietnamese;
 
             stateMachine?.updateSettings(newSettings);
             autoAmphetawin?.update(newSettings);
@@ -399,7 +411,8 @@ internal static class Program
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             diagnosticsLogger.instance.logWarning($"Could not save Amphetawin: {ex.Message}");
-            trayManager?.showToastNotification("LidDock", "Could not save the automatic Amphetawin session.");
+            trayManager?.showToastNotification("LidDock", uiText.pick(
+                "Could not save the automatic Amphetawin session.", "Không thể lưu phiên Amphetawin tự động."));
         }
     }
 
@@ -476,8 +489,10 @@ internal static class Program
                 if (result.isUpdateAvailable && result.latestVersion != null)
                 {
                     trayManager?.showToastNotification(
-                        "LidDock Update Available",
-                        $"Version v{result.latestVersion} is available. Double-click tray icon to view.",
+                        uiText.pick("LidDock Update Available", "Có bản cập nhật LidDock"),
+                        uiText.vietnamese
+                            ? $"Đã có phiên bản v{result.latestVersion}. Nhấp đúp vào biểu tượng trên khay hệ thống để xem."
+                            : $"Version v{result.latestVersion} is available. Double-click tray icon to view.",
                         false);
                 }
             }
@@ -559,6 +574,11 @@ internal static class Program
         {
         }
 
+        if (!silent && File.Exists(settingsManager.getSettingsFilePath()) && settingsManager.tryLoadSettings(out var settings))
+        {
+            uiText.vietnamese = settings.useVietnamese;
+        }
+
         try
         {
             settingsManager.performUninstall(keepSettings, keepPowerBackup: !restored);
@@ -571,9 +591,12 @@ internal static class Program
         {
             nativeMethods.messageBox(
                 IntPtr.Zero,
-                restored ? "LidDock has been completely removed and Windows power settings restored."
-                         : "Windows power settings could not be restored. The power backup was retained.",
-                "LidDock Uninstaller",
+                restored
+                    ? uiText.pick("LidDock has been completely removed and Windows power settings restored.",
+                        "Đã gỡ bỏ hoàn toàn LidDock và khôi phục cài đặt nguồn điện của Windows.")
+                    : uiText.pick("Windows power settings could not be restored. The power backup was retained.",
+                        "Không thể khôi phục cài đặt nguồn điện của Windows. Bản sao lưu cài đặt nguồn điện đã được giữ lại."),
+                uiText.pick("LidDock Uninstaller", "Gỡ cài đặt LidDock"),
                 restored ? 0x00000040u : 0x00000030u);
         }
     }

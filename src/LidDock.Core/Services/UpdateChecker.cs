@@ -52,14 +52,15 @@ public class updateChecker : iUpdateChecker, IDisposable
             using var response = await httpClient.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                return new appUpdateResult(false, null, string.Empty, $"Server responded with {(int)response.StatusCode}");
+                return new appUpdateResult(false, null, string.Empty, $"Server responded with {(int)response.StatusCode}",
+                    $"Máy chủ trả về mã {(int)response.StatusCode}");
             }
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
             var release = JsonSerializer.Deserialize(json, appSettingsJsonContext.Default.gitHubReleaseInfo);
             if (release == null || string.IsNullOrEmpty(release.tagName))
             {
-                return new appUpdateResult(false, null, string.Empty, "No release data found");
+                return new appUpdateResult(false, null, string.Empty, "No release data found", "Không tìm thấy thông tin bản phát hành");
             }
 
             var cleanTag = release.tagName.TrimStart('v', 'V').Split('-')[0];
@@ -69,7 +70,7 @@ public class updateChecker : iUpdateChecker, IDisposable
                 return new appUpdateResult(isAvailable, remoteVersion, release.htmlUrl);
             }
 
-            return new appUpdateResult(false, null, release.htmlUrl, "Unable to parse remote version tag");
+            return new appUpdateResult(false, null, release.htmlUrl, "Unable to parse remote version tag", "Không đọc được số phiên bản trên GitHub");
         }
         catch (Exception ex)
         {

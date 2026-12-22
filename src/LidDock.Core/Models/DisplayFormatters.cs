@@ -6,13 +6,13 @@ public static class displayFormatters
     {
         return state switch
         {
-            clamshellState.normalMode => "Standard (Undocked)",
-            clamshellState.dockedLidOpen => "Docked (Lid Open)",
-            clamshellState.clamshellActive => "Clamshell Active",
-            clamshellState.disconnectPending => "Disconnect Grace Period",
-            clamshellState.enteringSleep => "Entering Sleep Mode",
-            clamshellState.sleepFailed => "Sleep Failed",
-            _ => "Unknown"
+            clamshellState.normalMode => uiText.pick("Standard (Undocked)", "Bình thường"),
+            clamshellState.dockedLidOpen => uiText.pick("Docked (Lid Open)", "Đã kết nối (mở nắp)"),
+            clamshellState.clamshellActive => uiText.pick("Clamshell Active", "Đang dùng chế độ gập máy"),
+            clamshellState.disconnectPending => uiText.pick("Disconnect Grace Period", "Chờ kết nối lại"),
+            clamshellState.enteringSleep => uiText.pick("Entering Sleep Mode", "Đang chuyển sang chế độ ngủ"),
+            clamshellState.sleepFailed => uiText.pick("Sleep Failed", "Không thể chuyển sang chế độ ngủ"),
+            _ => uiText.pick("Unknown", "Không rõ")
         };
     }
 
@@ -20,21 +20,22 @@ public static class displayFormatters
     {
         return state switch
         {
-            lidState.open => "Open",
-            lidState.closed => "Closed",
-            _ => "Unknown Sensor"
+            lidState.open => uiText.pick("Open", "Đang mở"),
+            lidState.closed => uiText.pick("Closed", "Đã đóng"),
+            _ => uiText.pick("Unknown Sensor", "Không rõ trạng thái nắp")
         };
     }
 
     public static string formatPowerSource(systemPowerInfo power)
     {
-        var chargingText = power.isCharging ? " (Charging)" : string.Empty;
-        return power.powerSource switch
+        var source = power.powerSource switch
         {
-            powerSourceType.acPower => $"AC Connected{chargingText}",
-            powerSourceType.battery => $"Battery{chargingText}",
-            _ => "Unknown"
+            powerSourceType.acPower => uiText.pick("AC Connected", "Đã cắm sạc"),
+            powerSourceType.battery => uiText.pick("Battery", "Dùng pin"),
+            _ => uiText.pick("Unknown", "Không rõ")
         };
+        return power.isCharging && power.powerSource != powerSourceType.unknown
+            ? source + uiText.pick(" (Charging)", " (đang sạc)") : source;
     }
 
     public static string formatDisplayTechnology(displayTechnology tech)
@@ -45,16 +46,16 @@ public static class displayFormatters
             displayTechnology.sVideo => "S-Video",
             displayTechnology.dvi => "DVI",
             displayTechnology.hdmi => "HDMI",
-            displayTechnology.lvds => "LVDS (Internal)",
+            displayTechnology.lvds => uiText.pick("LVDS (Internal)", "LVDS (tích hợp)"),
             displayTechnology.displayPortExternal => "DisplayPort",
-            displayTechnology.displayPortEmbedded => "eDP (Internal)",
-            displayTechnology.internalDisplay => "Internal Display",
-            displayTechnology.udiExternal => "UDI External",
-            displayTechnology.udiEmbedded => "UDI Embedded",
-            displayTechnology.indirectWired => "USB-C / Thunderbolt Dock",
-            displayTechnology.indirectVirtual => "Virtual Display Driver",
-            displayTechnology.miracast => "Wireless (Miracast)",
-            _ => "External Monitor"
+            displayTechnology.displayPortEmbedded => uiText.pick("eDP (Internal)", "eDP (tích hợp)"),
+            displayTechnology.internalDisplay => uiText.pick("Internal Display", "Màn hình tích hợp"),
+            displayTechnology.udiExternal => uiText.pick("UDI External", "UDI ngoài"),
+            displayTechnology.udiEmbedded => uiText.pick("UDI Embedded", "UDI tích hợp"),
+            displayTechnology.indirectWired => uiText.pick("USB-C / Thunderbolt Dock", "Dock USB-C / Thunderbolt"),
+            displayTechnology.indirectVirtual => uiText.pick("Virtual Display Driver", "Trình điều khiển màn hình ảo"),
+            displayTechnology.miracast => uiText.pick("Wireless (Miracast)", "Không dây (Miracast)"),
+            _ => uiText.pick("External Monitor", "Màn hình ngoài")
         };
     }
 }

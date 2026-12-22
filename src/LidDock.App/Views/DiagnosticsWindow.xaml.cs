@@ -19,6 +19,37 @@ public partial class DiagnosticsWindow : Window
     private uint settingsChangedMessage;
     private DispatcherTimer? dynamicMetricsTimer;
 
+    internal static void applyLanguage(ResourceDictionary resources)
+    {
+        resources["diagTitle"] = uiText.pick("LidDock Diagnostics", "Chẩn đoán LidDock");
+        resources["diagHeading"] = uiText.pick("Hardware Telemetry & Diagnostics", "Theo dõi và chẩn đoán phần cứng");
+        resources["diagDescription"] = uiText.pick("Real-time system sensor observation, display topology and event trace logs.", "Theo dõi cảm biến hệ thống, bố trí màn hình và nhật ký sự kiện theo thời gian thực.");
+        resources["diagClamshellState"] = uiText.pick("Clamshell State", "Trạng thái chế độ gập máy");
+        resources["diagLidPosition"] = uiText.pick("Lid Sensor Position", "Trạng thái nắp máy");
+        resources["diagPowerSource"] = uiText.pick("Power Source", "Nguồn điện");
+        resources["diagBattery"] = uiText.pick("Battery Remaining", "Dung lượng pin còn lại");
+        resources["diagDisplays"] = uiText.pick("Connected Displays", "Màn hình đã kết nối");
+        resources["diagLidAction"] = uiText.pick("Windows Lid Close Action", "Thao tác của Windows khi gập máy");
+        resources["diagProtectionTimer"] = uiText.pick("Protection Timer", "Bộ đếm thời gian bảo vệ");
+        resources["diagLastDisplayEvent"] = uiText.pick("Last Display Event", "Sự kiện màn hình gần nhất");
+        resources["diagLastLidEvent"] = uiText.pick("Last Lid Event", "Sự kiện nắp máy gần nhất");
+        resources["diagTopology"] = uiText.pick("Detected Display Topology", "Bố trí màn hình đã phát hiện");
+        resources["diagMonitor"] = uiText.pick("Monitor Name", "Tên màn hình");
+        resources["diagTechnology"] = uiText.pick("Technology", "Công nghệ");
+        resources["diagInternal"] = uiText.pick("Internal", "Tích hợp");
+        resources["diagVirtual"] = uiText.pick("Virtual", "Ảo");
+        resources["diagDevicePath"] = uiText.pick("Hardware Device Path", "Đường dẫn thiết bị phần cứng");
+        resources["diagEventLog"] = uiText.pick("Live Event Trace Log", "Nhật ký sự kiện trực tiếp");
+        resources["diagTimestamp"] = uiText.pick("Timestamp", "Thời điểm");
+        resources["diagLevel"] = uiText.pick("Level", "Mức độ");
+        resources["diagEventDetails"] = uiText.pick("Event Details", "Chi tiết sự kiện");
+        resources["diagRefresh"] = uiText.pick("Refresh Sensors", "Cập nhật cảm biến");
+        resources["diagExport"] = uiText.pick("Export Snapshot", "Xuất báo cáo");
+        resources["diagClose"] = uiText.pick("Close", "Đóng");
+        resources["diagTrue"] = uiText.pick("True", "Có");
+        resources["diagFalse"] = uiText.pick("False", "Không");
+    }
+
     public DiagnosticsWindow(diagnosticsViewModel viewModel)
     {
         InitializeComponent();
@@ -144,11 +175,15 @@ public partial class DiagnosticsWindow : Window
         try
         {
             var exportedFile = viewModel.exportReport();
-            MessageBox.Show($"Diagnostics report saved to:\n{exportedFile}", "Report Exported", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(
+                uiText.vietnamese ? $"Đã lưu báo cáo chẩn đoán tại:\n{exportedFile}" : $"Diagnostics report saved to:\n{exportedFile}",
+                uiText.pick("Report Exported", "Đã xuất báo cáo"), MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"The diagnostics report could not be saved.\n{ex.Message}", "Export Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(
+                uiText.vietnamese ? $"Không thể lưu báo cáo chẩn đoán.\n{ex.Message}" : $"The diagnostics report could not be saved.\n{ex.Message}",
+                uiText.pick("Export Failed", "Xuất báo cáo thất bại"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

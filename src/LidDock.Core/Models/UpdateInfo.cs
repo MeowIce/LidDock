@@ -17,13 +17,16 @@ public class appUpdateResult
     public bool isUpdateAvailable { get; }
     public Version? latestVersion { get; }
     public string releaseUrl { get; }
-    public string? errorMessage { get; }
+    private readonly string? englishError;
+    private readonly string? vietnameseError;
+    public string? errorMessage => uiText.vietnamese ? vietnameseError ?? englishError : englishError;
 
-    public appUpdateResult(bool isUpdateAvailable, Version? latestVersion, string releaseUrl, string? errorMessage = null)
+    public appUpdateResult(bool isUpdateAvailable, Version? latestVersion, string releaseUrl, string? errorMessage = null, string? vietnameseError = null)
     {
         this.isUpdateAvailable = isUpdateAvailable;
         this.latestVersion = latestVersion;
         this.releaseUrl = releaseUrl;
-        this.errorMessage = errorMessage;
+        englishError = errorMessage;
+        this.vietnameseError = vietnameseError;
     }
 }

@@ -18,7 +18,8 @@ internal partial class appSettingsJsonContext : JsonSerializerContext
 }
 
 public sealed class damagedSettingsException(string path, JsonException cause)
-    : IOException($"The settings file is damaged or incompatible: {path}", cause)
+    : IOException(uiText.vietnamese ? $"Tệp cài đặt bị hỏng hoặc không tương thích: {path}"
+                                  : $"The settings file is damaged or incompatible: {path}", cause)
 {
 }
 
@@ -56,7 +57,8 @@ internal sealed class settingsStore(string path, Func<bool?>? readInstallerChoic
         {
             if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
             {
-                throw new IOException("Timed out waiting for another LidDock settings update.");
+                throw new IOException(uiText.pick("Timed out waiting for another LidDock settings update.",
+                    "Đã hết thời gian chờ LidDock cập nhật cài đặt."));
             }
         }
         catch (AbandonedMutexException)

@@ -9,6 +9,25 @@ public class SettingsPersistenceTests : IDisposable
     private string path => Path.Combine(directory.FullName, "settings.json");
 
     [Fact]
+    public void languageSurvivesTrayChangesAndSwitchesBackWithoutChangingProfile()
+    {
+        File.WriteAllText(path, """{"activeProfile":"acOnly"}""");
+        var ui = new settingsStore(path);
+        var tray = new settingsStore(path);
+        Assert.True(ui.tryLoad(out var original));
+        Assert.False(original.useVietnamese);
+        ui.update(s => s.useVietnamese = true);
+        tray.update(s => s.amphetawinInfinite = true);
+        Assert.True(ui.tryLoad(out var reloaded));
+        Assert.True(reloaded.useVietnamese);
+        Assert.Equal(operationalProfileType.acOnly, reloaded.activeProfile);
+        ui.update(s => s.useVietnamese = false);
+        Assert.True(tray.tryLoad(out var english));
+        Assert.False(english.useVietnamese);
+        Assert.True(english.amphetawinInfinite);
+    }
+
+    [Fact]
     public async Task concurrentTrayAndUiEditsMergeWithLatestSettings()
     {
         var ui = new settingsStore(path);

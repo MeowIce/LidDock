@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using LidDock.Core.Models;
 
 namespace LidDock.Diagnostics;
 
@@ -15,13 +16,13 @@ public static class diagnosticsExporter
         var sb = new StringBuilder();
         sb.AppendLine(snapshot.toFormattedText());
         sb.AppendLine();
-        sb.AppendLine("Recent Diagnostics Event Logs");
+        sb.AppendLine(uiText.pick("Recent Diagnostics Event Logs", "Nhật ký sự kiện chẩn đoán gần đây"));
         sb.AppendLine("----------------------------------------");
 
         var logs = diagnosticsLogger.instance.getEntries();
         foreach (var log in logs)
         {
-            sb.AppendLine($"[{log.timestamp:yyyy-MM-dd HH:mm:ss.fff}] [{log.level}] {log.message}");
+            sb.AppendLine($"[{log.timestamp:yyyy-MM-dd HH:mm:ss.fff}] [{log.formattedLevel}] {log.message}");
         }
 
         File.WriteAllText(fullPath, sb.ToString(), Encoding.UTF8);

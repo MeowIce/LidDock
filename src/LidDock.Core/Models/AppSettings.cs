@@ -13,6 +13,7 @@ public enum operationalProfileType
 
 public class appSettings
 {
+    public bool useVietnamese { get; set; }
     public bool startWithWindows { get; set; } = true;
     public bool startMinimized { get; set; } = false;
     public bool enableClamshell { get; set; } = true;
