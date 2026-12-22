@@ -5,7 +5,7 @@
 <h1 align="center">LidDock</h1>
 
 <p align="center">
-  <strong>Gập nắp laptop Windows 11 mà vẫn làm việc trên màn hình ngoài.</strong>
+  <strong>Mang trải nghiệm gập nắp liền mạch của chế độ Clamshell trên macOS đến laptop Windows của bạn.</strong>
 </p>
 
 <p align="center">
