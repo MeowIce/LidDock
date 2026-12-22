@@ -5,7 +5,7 @@
 <h1 align="center">LidDock</h1>
 
 <p align="center">
-  <strong>Close your Windows 11 laptop and keep working on an external monitor.</strong>
+  <strong>Brings seamless macOS Clamshell Mode to your Windows laptop.</strong>
 </p>
 
 <p align="center">
